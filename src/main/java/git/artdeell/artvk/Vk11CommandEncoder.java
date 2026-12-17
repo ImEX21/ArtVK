@@ -17,7 +17,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
 
-import git.artdeell.ArtVK;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import org.jetbrains.annotations.NotNull;
@@ -38,11 +37,12 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
 	private final Vk11CommandPool[] commandPools = new Vk11CommandPool[MAX_SUBMITS_IN_FLIGHT];
 	private @Nullable VkCommandBuffer currentCommandBuffer;
 	private @Nullable Vk11RenderPass currentRenderPass;
-	private final java.util.ArrayList<Vk11DescriptorPool> descriptorPools = new java.util.ArrayList<>();
+	private final Vk11DescriptorAllocator descriptorAllocator;
 
 	public Vk11CommandEncoder(final Vk11Device device) {
 		this.device = device;
 		this.transientMemory = new Vk11TransientMemory(device, this);
+		this.descriptorAllocator = new Vk11DescriptorAllocator(device);
 
 		for (int i = 0; i < MAX_SUBMITS_IN_FLIGHT; i++) {
 			this.submitFences[i] = new Vk11Fence(device, true);
@@ -66,6 +66,8 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
 			this.commandPools[i].destroy();
 			this.submitFences[i].destroy();
 		}
+
+		this.descriptorAllocator.destroy();
 	}
 
 	public void queueForDestroy(final Destroyable destroyable) {
@@ -173,9 +175,7 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
 
         submitFences[currentSubmitIndex].waitForever();
 
-        for (Vk11DescriptorPool pool : this.descriptorPools) {
-            pool.resetFrame(this.currentSubmitIndex);
-        }
+        this.descriptorAllocator.resetFrame(this.currentSubmitIndex);
 
 		this.currentCommandPool().reset();
 		this.destroyQueue.rotate();
@@ -256,20 +256,11 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
         }
     }
 
-    private boolean poolCapacityLow() {
-        for(Vk11DescriptorPool pool : descriptorPools) {
-            if(pool.isCapacityLow(currentSubmitIndex)) return true;
-        }
-        return false;
-    }
-
 	@Override
 	public void submitRenderPass() {
 		if (this.currentRenderPass == null) {
 			throw new IllegalStateException("Cannot submit a renderpass if one hasn't been started!");
 		}
-
-        boolean poolCapacityLow = poolCapacityLow();
 
 		VK10.vkCmdEndRenderPass(this.commandBuffer());
 		this.device.instance().debug().endDebugGroup(this.commandBuffer());
@@ -278,11 +269,6 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			this.memoryBarrier(stack);
 		}
-
-        if(poolCapacityLow) {
-            ArtVK.LOGGER.warn("Descriptor pool capacity is low, submitting out of order");
-            submit();
-        }
 	}
 
 	private void clearColorTextureUnsynced(final MemoryStack stack, final GpuTexture colorTexture, final Vector4fc clearColor) {
@@ -590,7 +576,7 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
 		return this.currentSubmitIndex;
 	}
 
-	public void registerDescriptorPool(final Vk11DescriptorPool pool) {
-		this.descriptorPools.add(pool);
+	public Vk11DescriptorAllocator descriptorAllocator() {
+		return this.descriptorAllocator;
 	}
 }

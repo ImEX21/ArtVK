@@ -22,7 +22,6 @@ public record Vk11RenderPipeline(
 	long withoutDepthPipeline,
 	long pipelineLayout,
 	Vk11BindGroupLayout layout,
-	Vk11DescriptorPool descriptorPool,
 	long vertexModule,
 	long fragmentModule
 ) implements CompiledRenderPipeline, Destroyable {
@@ -56,8 +55,6 @@ public record Vk11RenderPipeline(
 			pipelineLayout = pointer.get(0);
 			device.instance().debug().setObjectName(device.vkDevice(), VK10.VK_OBJECT_TYPE_PIPELINE_LAYOUT, pipelineLayout, () -> "Pipeline layout for " + pipeline.getLocation());
 		}
-
-		Vk11DescriptorPool descriptorPool = new Vk11DescriptorPool(device, device.createCommandEncoder(), layout);
 
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			Buffer shaderStages = VkPipelineShaderStageCreateInfo.calloc(2, stack);
@@ -227,7 +224,7 @@ public record Vk11RenderPipeline(
 				withoutDepthPipeline = pointer.get(0);
 			}
 
-			return new Vk11RenderPipeline(pipeline, device, withDepthPipeline, withoutDepthPipeline, pipelineLayout, layout, descriptorPool, vertexModule, fragmentModule);
+			return new Vk11RenderPipeline(pipeline, device, withDepthPipeline, withoutDepthPipeline, pipelineLayout, layout, vertexModule, fragmentModule);
 		}
 	}
 
@@ -246,15 +243,25 @@ public record Vk11RenderPipeline(
 			VK10.vkDestroyPipeline(this.device.vkDevice(), this.withDepthPipeline, null);
 		}
 
-
 		if (this.withoutDepthPipeline != 0L) {
 			VK10.vkDestroyPipeline(this.device.vkDevice(), this.withoutDepthPipeline, null);
 		}
 
-		VK10.vkDestroyPipelineLayout(this.device.vkDevice(), this.pipelineLayout, null);
-		VK10.vkDestroyDescriptorSetLayout(this.device.vkDevice(), this.layout.handle(), null);
-		this.descriptorPool.destroy();
-		VK10.vkDestroyShaderModule(this.device.vkDevice(), this.vertexModule, null);
-		VK10.vkDestroyShaderModule(this.device.vkDevice(), this.fragmentModule, null);
+		if (this.pipelineLayout != 0L) {
+			VK10.vkDestroyPipelineLayout(this.device.vkDevice(), this.pipelineLayout, null);
+		}
+
+		if (this.layout.handle() != 0L) {
+			this.device.descriptorAllocator().freeLayout(this.layout.handle());
+			VK10.vkDestroyDescriptorSetLayout(this.device.vkDevice(), this.layout.handle(), null);
+		}
+
+		if (this.vertexModule != 0L) {
+			VK10.vkDestroyShaderModule(this.device.vkDevice(), this.vertexModule, null);
+		}
+
+		if (this.fragmentModule != 0L) {
+			VK10.vkDestroyShaderModule(this.device.vkDevice(), this.fragmentModule, null);
+		}
 	}
 }

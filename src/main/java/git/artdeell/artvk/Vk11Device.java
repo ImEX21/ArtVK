@@ -183,6 +183,10 @@ public class Vk11Device implements GpuDeviceBackend {
 		return this.commandEncoder;
 	}
 
+	public @NotNull Vk11DescriptorAllocator descriptorAllocator() {
+		return this.commandEncoder.descriptorAllocator();
+	}
+
 	@Override
 	public @NotNull GpuSampler createSampler(
 		final @NotNull AddressMode addressModeU,
@@ -291,12 +295,12 @@ public class Vk11Device implements GpuDeviceBackend {
 		);
 		if (vertexShader == Vk11IntermediaryShaderModule.INVALID) {
 			ArtVK.LOGGER.error("Couldn't compile pipeline {}: vertex shader {} was invalid", pipeline.getLocation(), pipeline.getVertexShader());
-			return new Vk11RenderPipeline(pipeline, this, 0L, 0L, 0L, Vk11BindGroupLayout.INVALID_LAYOUT, null, 0L, 0L);
+			return new Vk11RenderPipeline(pipeline, this, 0L, 0L, 0L, Vk11BindGroupLayout.INVALID_LAYOUT, 0L, 0L);
 		}
 
 		if (fragmentShader == Vk11IntermediaryShaderModule.INVALID) {
 			ArtVK.LOGGER.error("Couldn't compile pipeline {}: fragment shader {} was invalid", pipeline.getLocation(), pipeline.getFragmentShader());
-			return new Vk11RenderPipeline(pipeline, this, 0L, 0L, 0L, Vk11BindGroupLayout.INVALID_LAYOUT, null, 0L, 0L);
+			return new Vk11RenderPipeline(pipeline, this, 0L, 0L, 0L, Vk11BindGroupLayout.INVALID_LAYOUT, 0L, 0L);
 		}
 
 		int pushConstantRange = Math.max(vertexShader.pushConstantRange(), fragmentShader.pushConstantRange());
@@ -318,7 +322,7 @@ public class Vk11Device implements GpuDeviceBackend {
 			return Vk11RenderPipeline.compile(this, modules.layout(), pipeline, modules.vertex(), modules.fragment(), renderPassWithDepth, renderPassWithoutDepth, pushConstantRange);
 		} catch (ShaderCompileException e) {
 			ArtVK.LOGGER.error("Couldn't compile pipeline {}: {}", pipeline.getLocation(), e.getMessage());
-			return new Vk11RenderPipeline(pipeline, this, 0L, 0L, 0L, Vk11BindGroupLayout.INVALID_LAYOUT, null, 0L, 0L);
+			return new Vk11RenderPipeline(pipeline, this, 0L, 0L, 0L, Vk11BindGroupLayout.INVALID_LAYOUT, 0L, 0L);
 		}
 	}
 

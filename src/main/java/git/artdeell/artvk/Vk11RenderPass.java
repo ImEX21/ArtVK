@@ -353,12 +353,12 @@ public class Vk11RenderPass implements RenderPassBackend {
         int frameIndex = encoder.currentSubmitIndex();
         assert pipeline != null;
         Vk11BindGroupLayout layout = pipeline.layout();
-        Vk11DescriptorPool pool = pipeline.descriptorPool();
+        Vk11DescriptorAllocator allocator = encoder.descriptorAllocator();
 
         int numEntries = layout.entries().size();
         try (
                 MemoryStack stack = MemoryStack.stackPush();
-                Vk11DescriptorPool.DescriptorSetAlloc update = pool.allocateSet(stack, numEntries, frameIndex)
+                Vk11DescriptorAllocator.DescriptorSetAlloc update = allocator.allocateSet(stack, layout, frameIndex)
         ) {
             for (int i = 0; i < numEntries; i++) {
                 Vk11BindGroupLayout.Entry entry = layout.entries().get(i);
