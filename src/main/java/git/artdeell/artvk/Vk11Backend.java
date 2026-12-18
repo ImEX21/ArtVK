@@ -1,12 +1,10 @@
 package git.artdeell.artvk;
 
-import com.mojang.blaze3d.GLFWErrorCapture;
-import com.mojang.blaze3d.platform.NativeLibrariesBootstrap;
-import com.mojang.blaze3d.shaders.GpuDebugOptions;
-import com.mojang.blaze3d.shaders.ShaderSource;
-import com.mojang.blaze3d.systems.BackendCreationException;
-import com.mojang.blaze3d.systems.GpuBackend;
-import com.mojang.blaze3d.systems.GpuDevice;
+import com.mojang.renderpearl.api.device.BackendCreationException;
+import com.mojang.renderpearl.api.device.GpuBackend;
+import com.mojang.renderpearl.api.device.GpuDebugOptions;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.frontend.FrontendGpuDevice;
 import git.artdeell.ArtVK;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.Int2IntMap.Entry;
@@ -19,9 +17,11 @@ import net.fabricmc.api.Environment;
 import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.PointerBuffer;
-import org.lwjgl.glfw.GLFW;
-import org.lwjgl.glfw.GLFWVulkan;
+import org.lwjgl.sdl.SDLError;
+import org.lwjgl.sdl.SDLVideo;
+import org.lwjgl.sdl.SDLVulkan;
 import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.SharedLibrary;
 import org.lwjgl.vulkan.*;
 import org.lwjgl.vulkan.VkDeviceQueueCreateInfo.Buffer;
 
@@ -32,39 +32,75 @@ public class Vk11Backend implements GpuBackend {
 		"VK_KHR_swapchain"
 	);
 
+	private boolean libraryLoaded;
+	private @Nullable BackendCreationException libraryLoadFailure;
+
 	@Override
 	public @NotNull String getName() {
 		return NAME;
     }
 
-	@Override
-	public void setWindowHints() {
-		GLFW.glfwWindowHint(GLFW.GLFW_CLIENT_API, GLFW.GLFW_NO_API);
+	private static boolean isVulkanLoaderAvailable() {
+		try {
+			VK.getFunctionProvider();
+			return true;
+		} catch (Throwable ignored) {
+			return false;
+		}
 	}
 
 	@Override
-	public void handleWindowCreationErrors(final GLFWErrorCapture.@Nullable Error error) throws BackendCreationException {
-		if (error != null) {
-			throw new BackendCreationException(String.format(Locale.ROOT, "GLFW_ERROR: 0x%X", error.error()), BackendCreationException.Reason.GLFW_ERROR);
-		} else {
-			throw new BackendCreationException("Failed to create window for Vulkan", BackendCreationException.Reason.GLFW_ERROR);
+	public void loadLibrary() throws BackendCreationException {
+		if (this.libraryLoaded) {
+			return;
 		}
+		if (this.libraryLoadFailure != null) {
+			throw this.libraryLoadFailure;
+		}
+		if (!isVulkanLoaderAvailable()) {
+			this.libraryLoadFailure = new BackendCreationException("Vulkan loader library is missing", BackendCreationException.Reason.VULKAN_LOADER_MISSING);
+			throw this.libraryLoadFailure;
+		}
+
+		String path = ((SharedLibrary) VK.getFunctionProvider()).getPath();
+		if (!SDLVulkan.SDL_Vulkan_LoadLibrary(path)) {
+			this.libraryLoadFailure = new BackendCreationException(
+				"Failed to load Vulkan library through SDL: " + java.util.Objects.requireNonNullElse(SDLError.SDL_GetError(), "<no error>"),
+				BackendCreationException.Reason.PLATFORM_ERROR
+			);
+			throw this.libraryLoadFailure;
+		}
+		if (VK.getFunctionProvider().getFunctionAddress("vkGetInstanceProcAddr") != SDLVulkan.SDL_Vulkan_GetVkGetInstanceProcAddr()) {
+			SDLVulkan.SDL_Vulkan_UnloadLibrary();
+			this.libraryLoadFailure = new BackendCreationException("vkGetInstanceProcAddr mismatch", BackendCreationException.Reason.PLATFORM_ERROR);
+			throw this.libraryLoadFailure;
+		}
+		this.libraryLoaded = true;
+	}
+
+	@Override
+	public void unloadLibrary() {
+		if (this.libraryLoaded) {
+			SDLVulkan.SDL_Vulkan_UnloadLibrary();
+			this.libraryLoaded = false;
+		}
+	}
+
+	@Override
+	public long createWindow(final String title, final int x, final int y, final long flags) {
+		return SDLVideo.SDL_CreateWindow(title, x, y, flags | SDLVideo.SDL_WINDOW_VULKAN);
 	}
 
 	@Override
 	public @NotNull GpuDevice createDevice(
-            final long window,
-            final @NotNull ShaderSource defaultShaderSource,
-            final @NotNull GpuDebugOptions debugOptions,
-            final @NotNull Runnable criticalShaderLoader
+			final String applicationName,
+			final int applicationVersion,
+			final @NotNull GpuDebugOptions debugOptions
 	) throws BackendCreationException {
-		if (!NativeLibrariesBootstrap.isVulkanLoaderAvailable()) {
+		if (!isVulkanLoaderAvailable()) {
 			throw new BackendCreationException("Vulkan loader library is missing", BackendCreationException.Reason.VULKAN_LOADER_MISSING);
 		}
 
-		if (!GLFWVulkan.glfwVulkanSupported()) {
-			throw new BackendCreationException("Vulkan is not supported", BackendCreationException.Reason.GLFW_ERROR);
-		}
 		Vk11Instance instance = null;
 		Vk11PhysicalDevice physicalDevice = null;
 		VkDevice device = null;
@@ -72,9 +108,9 @@ public class Vk11Backend implements GpuBackend {
 
 		try {
 			boolean renderdocAttached = "1".equals(System.getenv("ENABLE_VULKAN_RENDERDOC_CAPTURE"));
-			boolean validation = "true".equalsIgnoreCase(System.getProperty("artvk.validation", "false"));
-            boolean useDebugLabels = debugOptions.useLabels() || renderdocAttached;
-			instance = new Vk11Instance(debugOptions.logLevel(), useDebugLabels, validation);
+			boolean validation = debugOptions.useValidationLayers() || "true".equalsIgnoreCase(System.getProperty("artvk.validation", "false"));
+            boolean useDebugLabels = debugOptions.logLevel() > 0 || debugOptions.shaderDebug() || renderdocAttached;
+			instance = new Vk11Instance(applicationName, applicationVersion, debugOptions.logLevel(), useDebugLabels, validation);
 			physicalDevice = findPhysicalDevice(instance);
 			device = createVkDevice(physicalDevice);
             // VMA calls Vulkan APIs so pick the lowest of either the instance or device version
@@ -94,8 +130,8 @@ public class Vk11Backend implements GpuBackend {
 			throw e;
 		}
 
-		return new GpuDevice(
-			new Vk11Device(defaultShaderSource, instance, physicalDevice, device, vma), criticalShaderLoader
+		return new FrontendGpuDevice(
+			new Vk11Device(instance, physicalDevice, device, vma), debugOptions
 		);
 	}
 
@@ -151,7 +187,7 @@ public class Vk11Backend implements GpuBackend {
 
 		if (selectedDevice == null) {
             throw new BackendCreationException("No compatible devices found", BackendCreationException.Reason.VULKAN_NO_DEVICE);
-		}
+        }
 
 		return new Vk11PhysicalDevice(selectedDevice, instance.propertiesMode);
 	}
@@ -205,9 +241,10 @@ public class Vk11Backend implements GpuBackend {
 			Buffer queueCreationInfo = VkDeviceQueueCreateInfo.calloc(queuesToCreate.size(), stack);
 
 			for (Entry familyCount : queuesToCreate.int2IntEntrySet()) {
-				queueCreationInfo.sType$Default();
-				queueCreationInfo.queueFamilyIndex(familyCount.getIntKey());
-				queueCreationInfo.pQueuePriorities(stack.callocFloat(familyCount.getIntValue()));
+				VkDeviceQueueCreateInfo info = queueCreationInfo.get(queueCreationInfo.position());
+				info.sType$Default();
+				info.queueFamilyIndex(familyCount.getIntKey());
+				info.pQueuePriorities(stack.callocFloat(familyCount.getIntValue()));
 				queueCreationInfo.position(queueCreationInfo.position() + 1);
 			}
 

@@ -1,6 +1,6 @@
 package git.artdeell.artvk;
 
-import com.mojang.blaze3d.systems.BackendCreationException;
+import com.mojang.renderpearl.api.device.BackendCreationException;
 
 import java.nio.IntBuffer;
 import java.util.ArrayList;
@@ -11,10 +11,8 @@ import java.util.Set;
 import git.artdeell.ArtVK;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
-import net.minecraft.SharedConstants;
-import net.minecraft.util.Util;
 import org.lwjgl.PointerBuffer;
-import org.lwjgl.glfw.GLFWVulkan;
+import org.lwjgl.sdl.SDLVulkan;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.*;
@@ -22,24 +20,22 @@ import org.lwjgl.vulkan.VkExtensionProperties.Buffer;
 
 @Environment(EnvType.CLIENT)
 public class Vk11Instance implements AutoCloseable {
-    private static final String APPLICATION_NAME = "Minecraft Java Edition (ArtVK renderer)";
-	private static final int APPLICATION_VERSION = SharedConstants.getCurrentVersion().dataVersion().version();
-	private static final String ENGINE_NAME = "MinecraftJE-ArtVK";
+    private static final String ENGINE_NAME = "MinecraftJE-ArtVK";
 	private static final int ENGINE_VERSION = 0;
     private final VkInstance vkInstance;
 	private final Vk11Debug debug;
     public final int apiTarget;
     public final byte propertiesMode;
 
-	protected Vk11Instance(final int debugVerbosity, boolean wantsDebugLabels, final boolean validation) throws BackendCreationException {
+	protected Vk11Instance(final String applicationName, final int applicationVersion, final int debugVerbosity, boolean wantsDebugLabels, final boolean validation) throws BackendCreationException {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
             boolean vk10 = isVk10Impl();
             if(vk10) apiTarget = VK10.VK_API_VERSION_1_0;
             else apiTarget = getApiTarget(stack);
 			VkApplicationInfo appInfo = VkApplicationInfo.calloc(stack)
 				.sType$Default()
-				.pApplicationName(stack.UTF8(APPLICATION_NAME))
-				.applicationVersion(APPLICATION_VERSION)
+				.pApplicationName(stack.UTF8(applicationName))
+				.applicationVersion(applicationVersion)
 				.pEngineName(stack.UTF8(ENGINE_NAME))
 				.engineVersion(ENGINE_VERSION)
 				.apiVersion(apiTarget);
@@ -57,18 +53,23 @@ public class Vk11Instance implements AutoCloseable {
 			}
 
 			Set<String> availableExtensions = this.getSupportedInstanceExtensions();
-			PointerBuffer glfwExtensions = GLFWVulkan.glfwGetRequiredInstanceExtensions();
-			if (glfwExtensions == null) {
-				throw new BackendCreationException("Failed to find the GLFW platform surface extensions", BackendCreationException.Reason.GLFW_ERROR);
+			PointerBuffer platformExtensions = SDLVulkan.SDL_Vulkan_GetInstanceExtensions();
+			if (platformExtensions == null) {
+				throw new BackendCreationException("Failed to find the SDL platform surface extensions", BackendCreationException.Reason.PLATFORM_ERROR);
 			}
 
             Set<String> enabledExtensions = new HashSet<>();
-            while (glfwExtensions.remaining() > 0) {
-				enabledExtensions.add(MemoryUtil.memUTF8(glfwExtensions.get()));
+            while (platformExtensions.remaining() > 0) {
+				String extension = MemoryUtil.memUTF8(platformExtensions.get());
+				if (extension.equals("VK_KHR_portability_enumeration")) {
+					continue;
+				}
+				enabledExtensions.add(extension);
 			}
 
 			this.debug = Vk11Debug.create(debugVerbosity, wantsDebugLabels, availableExtensions, enabledExtensions);
-			boolean usePortability = availableExtensions.contains(KHRPortabilityEnumeration.VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME) && Util.getPlatform() == Util.OS.OSX;
+			boolean usePortability = availableExtensions.contains(KHRPortabilityEnumeration.VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)
+				&& com.mojang.renderpearl.util.PlatformUtil.IS_MACOS;
 
 			if (usePortability) {
 				enabledExtensions.add(KHRPortabilityEnumeration.VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
