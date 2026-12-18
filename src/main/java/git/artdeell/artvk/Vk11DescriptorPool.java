@@ -27,12 +27,14 @@ public class Vk11DescriptorPool implements Destroyable {
 		int uniformBufferCount = 0;
 		int sampledImageCount = 0;
 		int texelBufferCount = 0;
+		int inputAttachmentCount = 0;
 
 		for (Vk11BindGroupLayout.Entry entry : layout.entries()) {
 			switch (entry.type()) {
 				case UNIFORM_BUFFER -> uniformBufferCount++;
 				case SAMPLED_IMAGE -> sampledImageCount++;
 				case TEXEL_BUFFER -> texelBufferCount++;
+				case INPUT_ATTACHMENT -> inputAttachmentCount++;
 			}
 		}
 
@@ -41,9 +43,14 @@ public class Vk11DescriptorPool implements Destroyable {
 			if (uniformBufferCount > 0) poolSizeCount++;
 			if (sampledImageCount > 0) poolSizeCount++;
 			if (texelBufferCount > 0) poolSizeCount++;
+			if (inputAttachmentCount > 0) poolSizeCount++;
+			if (poolSizeCount == 0) poolSizeCount = 1;
 
 			Buffer poolSizes = VkDescriptorPoolSize.calloc(poolSizeCount, stack);
 			int idx = 0;
+			if (uniformBufferCount == 0 && sampledImageCount == 0 && texelBufferCount == 0 && inputAttachmentCount == 0) {
+				poolSizes.get(idx++).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(SETS_PER_FRAME);
+			}
 			if (uniformBufferCount > 0) {
 				poolSizes.get(idx++).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(uniformBufferCount * SETS_PER_FRAME);
 			}
@@ -52,6 +59,9 @@ public class Vk11DescriptorPool implements Destroyable {
 			}
 			if (texelBufferCount > 0) {
 				poolSizes.get(idx++).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER).descriptorCount(texelBufferCount * SETS_PER_FRAME);
+			}
+			if (inputAttachmentCount > 0) {
+				poolSizes.get(idx++).type(VK10.VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT).descriptorCount(inputAttachmentCount * SETS_PER_FRAME);
 			}
 
             for(int i = 0; i < pools.length; i++) {
@@ -133,6 +143,22 @@ public class Vk11DescriptorPool implements Destroyable {
                     .dstBinding(binding)
                     .dstArrayElement(0)
                     .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                    .descriptorCount(1)
+                    .pImageInfo(imageInfo);
+        }
+
+        public void addInputAttachment(final int binding, final long imageView) {
+            VkDescriptorImageInfo.Buffer imageInfo = VkDescriptorImageInfo.calloc(1, memoryStack);
+            imageInfo.sampler(0L);
+            imageInfo.imageView(imageView);
+            imageInfo.imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
+
+            writes.get(index++)
+                    .sType$Default()
+                    .dstSet(descriptorSet)
+                    .dstBinding(binding)
+                    .dstArrayElement(0)
+                    .descriptorType(VK10.VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT)
                     .descriptorCount(1)
                     .pImageInfo(imageInfo);
         }
