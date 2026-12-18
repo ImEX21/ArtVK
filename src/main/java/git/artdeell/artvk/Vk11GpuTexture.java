@@ -1,7 +1,8 @@
 package git.artdeell.artvk;
 
-import com.mojang.blaze3d.GpuFormat;
-import com.mojang.blaze3d.textures.GpuTexture;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.backend.common.BaseGpuTexture;
 import java.nio.LongBuffer;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -13,7 +14,7 @@ import org.lwjgl.vulkan.*;
 import org.lwjgl.vulkan.VkImageMemoryBarrier.Buffer;
 
 @Environment(EnvType.CLIENT)
-public class Vk11GpuTexture extends GpuTexture implements Destroyable {
+public class Vk11GpuTexture extends BaseGpuTexture implements Destroyable {
 	private final Vk11Device device;
 	private final long vkImage;
 	private final long vmaAllocation;
@@ -46,7 +47,7 @@ public class Vk11GpuTexture extends GpuTexture implements Destroyable {
 			imageCreateInfo.usage(Vk11Const.textureUsageToVk(usage, format));
 			imageCreateInfo.sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
 			imageCreateInfo.samples(VK10.VK_SAMPLE_COUNT_1_BIT);
-			imageCreateInfo.flags(Vk11Utils.hasAnyBit(usage, 16) ? VK10.VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0);
+			imageCreateInfo.flags(Vk11Utils.hasAnyBit(usage, GpuTexture.USAGE_CUBEMAP_COMPATIBLE) ? VK10.VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0);
 			VmaAllocationCreateInfo allocationCreateInfo = VmaAllocationCreateInfo.calloc(stack);
 			allocationCreateInfo.usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE);
 			LongBuffer imageHandlePtr = stack.callocLong(1);

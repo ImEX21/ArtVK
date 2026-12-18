@@ -1,6 +1,7 @@
 package git.artdeell.artvk;
 
-import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.backend.common.BaseGpuTextureView;
 import java.nio.LongBuffer;
 import java.util.HashSet;
 import java.util.Set;
@@ -12,7 +13,7 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.*;
 
 @Environment(EnvType.CLIENT)
-public class Vk11GpuTextureView extends GpuTextureView implements Destroyable {
+public class Vk11GpuTextureView extends BaseGpuTextureView implements Destroyable {
     private final Set<Dependent> dependents = new HashSet<>();
 	private final Vk11Device device;
 	private final long vkImageView;
@@ -23,7 +24,7 @@ public class Vk11GpuTextureView extends GpuTextureView implements Destroyable {
 		this.device = device;
 
 		try (MemoryStack stack = MemoryStack.stackPush()) {
-			boolean isCubemap = (texture.usage() & 16) != 0;
+			boolean isCubemap = (texture.usage() & com.mojang.renderpearl.api.textures.GpuTexture.USAGE_CUBEMAP_COMPATIBLE) != 0;
 			VkImageViewCreateInfo imageViewCreateInfo = VkImageViewCreateInfo.calloc(stack).sType$Default();
 			imageViewCreateInfo.image(texture.vkImage());
 			imageViewCreateInfo.viewType(isCubemap ? VK10.VK_IMAGE_VIEW_TYPE_CUBE : VK10.VK_IMAGE_VIEW_TYPE_2D);
