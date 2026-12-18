@@ -14,6 +14,7 @@ import com.mojang.renderpearl.backend.api.RenderPassBackend;
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import git.artdeell.ArtVK;
 import net.fabricmc.api.EnvType;
@@ -36,7 +37,7 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
 	private final Vk11CommandPool[] commandPools = new Vk11CommandPool[MAX_SUBMITS_IN_FLIGHT];
 	private @Nullable VkCommandBuffer currentCommandBuffer;
 	private @Nullable Vk11RenderPass currentRenderPass;
-	private final java.util.ArrayList<Vk11DescriptorPool> descriptorPools = new java.util.ArrayList<>();
+	private final List<Vk11DescriptorPool> descriptorPools = new CopyOnWriteArrayList<>();
 
 	public Vk11CommandEncoder(final Vk11Device device) {
 		this.device = device;
@@ -532,5 +533,9 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
 
 	public void registerDescriptorPool(final Vk11DescriptorPool pool) {
 		this.descriptorPools.add(pool);
+	}
+
+	public void unregisterDescriptorPool(final Vk11DescriptorPool pool) {
+		this.descriptorPools.remove(pool);
 	}
 }

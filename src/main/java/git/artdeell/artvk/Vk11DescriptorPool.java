@@ -17,6 +17,7 @@ public class Vk11DescriptorPool implements Destroyable {
 	private final Vk11Device device;
     private final PoolObject[] pools = new PoolObject[Vk11CommandEncoder.MAX_SUBMITS_IN_FLIGHT];
     private final LongBuffer bindGroupLayouts;
+	private boolean destroyed;
 
 	public Vk11DescriptorPool(final Vk11Device device, final Vk11CommandEncoder encoder, final Vk11BindGroupLayout layout) {
 		this.device = device;
@@ -87,6 +88,9 @@ public class Vk11DescriptorPool implements Destroyable {
 
 	@Override
 	public void destroy() {
+		if (this.destroyed) return;
+		this.destroyed = true;
+		this.device.createCommandEncoder().unregisterDescriptorPool(this);
 		for(PoolObject pool : pools) pool.destroy();
 	}
 
