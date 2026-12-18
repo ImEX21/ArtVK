@@ -1,6 +1,8 @@
 package git.artdeell.artvk;
 
 import java.nio.LongBuffer;
+import java.util.ArrayList;
+import java.util.List;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import org.lwjgl.system.MemoryStack;
@@ -39,37 +41,9 @@ public class Vk11DescriptorPool implements Destroyable {
 			}
 		}
 
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			int poolSizeCount = 0;
-			if (uniformBufferCount > 0) poolSizeCount++;
-			if (sampledImageCount > 0) poolSizeCount++;
-			if (texelBufferCount > 0) poolSizeCount++;
-			if (inputAttachmentCount > 0) poolSizeCount++;
-			if (poolSizeCount == 0) poolSizeCount = 1;
-
-			Buffer poolSizes = VkDescriptorPoolSize.calloc(poolSizeCount, stack);
-			int idx = 0;
-			if (uniformBufferCount == 0 && sampledImageCount == 0 && texelBufferCount == 0 && inputAttachmentCount == 0) {
-				poolSizes.get(idx++).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(SETS_PER_FRAME);
-			}
-			if (uniformBufferCount > 0) {
-				poolSizes.get(idx++).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(uniformBufferCount * SETS_PER_FRAME);
-			}
-			if (sampledImageCount > 0) {
-				poolSizes.get(idx++).type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(sampledImageCount * SETS_PER_FRAME);
-			}
-			if (texelBufferCount > 0) {
-				poolSizes.get(idx++).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER).descriptorCount(texelBufferCount * SETS_PER_FRAME);
-			}
-			if (inputAttachmentCount > 0) {
-				poolSizes.get(idx++).type(VK10.VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT).descriptorCount(inputAttachmentCount * SETS_PER_FRAME);
-			}
-
-            for(int i = 0; i < pools.length; i++) {
-                pools[i] = new PoolObject(stack, poolSizes);
-            }
-
-		}
+        for(int i = 0; i < pools.length; i++) {
+            pools[i] = new PoolObject(uniformBufferCount, sampledImageCount, texelBufferCount, inputAttachmentCount);
+        }
 		encoder.registerDescriptorPool(this);
 	}
 
@@ -92,6 +66,7 @@ public class Vk11DescriptorPool implements Destroyable {
 		this.destroyed = true;
 		this.device.createCommandEncoder().unregisterDescriptorPool(this);
 		for(PoolObject pool : pools) pool.destroy();
+		MemoryUtil.memFree(this.bindGroupLayouts);
 	}
 
     public class DescriptorSetAlloc implements AutoCloseable {
@@ -179,63 +154,143 @@ public class Vk11DescriptorPool implements Destroyable {
     }
 
     private class PoolObject {
-        protected final long pool;
-        protected final LongBuffer sets;
-        private int numAllocated;
-        private int numUsed;
+        private final int uniformBufferCount;
+        private final int sampledImageCount;
+        private final int texelBufferCount;
+        private final int inputAttachmentCount;
+        private final List<Chunk> chunks = new ArrayList<>();
 
-        public PoolObject(MemoryStack stack, Buffer poolSizes) {
-            VkDescriptorPoolCreateInfo poolInfo = VkDescriptorPoolCreateInfo.calloc(stack)
-                    .sType$Default()
-                    .maxSets(SETS_PER_FRAME)
-                    .pPoolSizes(poolSizes);
-            LongBuffer poolPtr = stack.callocLong(1);
-            Vk11Utils.crashIfFailure(VK10.vkCreateDescriptorPool(device.vkDevice(), poolInfo, null, poolPtr), "Failed to create descriptor pool");
-            pool = poolPtr.get(0);
-            sets = MemoryUtil.memCallocLong(SETS_PER_FRAME);
-            numAllocated = 0;
-            numUsed = 0;
-            preallocateMore(SET_PREALLOCATE_COUNT);
+        public PoolObject(int uniformBufferCount, int sampledImageCount, int texelBufferCount, int inputAttachmentCount) {
+            this.uniformBufferCount = uniformBufferCount;
+            this.sampledImageCount = sampledImageCount;
+            this.texelBufferCount = texelBufferCount;
+            this.inputAttachmentCount = inputAttachmentCount;
+            this.chunks.add(this.createChunk());
         }
 
-        public void preallocateMore(int count) {
-            assert count <= SET_PREALLOCATE_COUNT;
-            LongBuffer layoutsSlice = MemoryUtil.memSlice(bindGroupLayouts, 0, count);
-            LongBuffer outSetsSlice = MemoryUtil.memSlice(sets, numAllocated, count);
-            try(MemoryStack stack = MemoryStack.stackPush()) {
-                VkDescriptorSetAllocateInfo allocInfo = VkDescriptorSetAllocateInfo.calloc(stack)
-                        .sType$Default()
-                        .descriptorPool(pool)
-                        .pSetLayouts(layoutsSlice);
-                assert allocInfo.descriptorSetCount() == count;
-                Vk11Utils.crashIfFailure(VK10.vkAllocateDescriptorSets(device.vkDevice(), allocInfo, outSetsSlice), "Failed to allocate descriptor set");
+        private Buffer buildPoolSizes(MemoryStack stack) {
+            int poolSizeCount = 0;
+            if (uniformBufferCount > 0) poolSizeCount++;
+            if (sampledImageCount > 0) poolSizeCount++;
+            if (texelBufferCount > 0) poolSizeCount++;
+            if (inputAttachmentCount > 0) poolSizeCount++;
+            if (poolSizeCount == 0) poolSizeCount = 1;
+
+            Buffer poolSizes = VkDescriptorPoolSize.calloc(poolSizeCount, stack);
+            int idx = 0;
+            if (uniformBufferCount == 0 && sampledImageCount == 0 && texelBufferCount == 0 && inputAttachmentCount == 0) {
+                poolSizes.get(idx++).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(SETS_PER_FRAME);
             }
-            numAllocated += count;
+            if (uniformBufferCount > 0) {
+                poolSizes.get(idx++).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(uniformBufferCount * SETS_PER_FRAME);
+            }
+            if (sampledImageCount > 0) {
+                poolSizes.get(idx++).type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(sampledImageCount * SETS_PER_FRAME);
+            }
+            if (texelBufferCount > 0) {
+                poolSizes.get(idx++).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER).descriptorCount(texelBufferCount * SETS_PER_FRAME);
+            }
+            if (inputAttachmentCount > 0) {
+                poolSizes.get(idx++).type(VK10.VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT).descriptorCount(inputAttachmentCount * SETS_PER_FRAME);
+            }
+            return poolSizes;
+        }
+
+        private Chunk createChunk() {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                return new Chunk(stack);
+            }
         }
 
         public boolean isOverCapacityThreshold() {
-            return numUsed >= RECLAIM_THRESHOLD;
-        }
-
-        public void reset() {
-            if(numUsed > RECLAIM_THRESHOLD) {
-                Vk11Utils.crashIfFailure(VK10.vkResetDescriptorPool(device.vkDevice(), pool, 0), "Failed to reclaim descriptor pool");
-                numAllocated = 0;
-                preallocateMore(SET_PREALLOCATE_COUNT);
+            for (Chunk chunk : chunks) {
+                if (chunk.numUsed >= RECLAIM_THRESHOLD) return true;
             }
-            numUsed = 0;
+            return false;
         }
 
         public long takeSet() {
-            int nextIdx = numUsed++;
-            if(nextIdx >= numAllocated) {
-                preallocateMore(SET_PREALLOCATE_COUNT);
+            for (Chunk chunk : chunks) {
+                if (chunk.numUsed < SETS_PER_FRAME) {
+                    return chunk.takeSet();
+                }
             }
-            return sets.get(nextIdx);
+            Chunk chunk = this.createChunk();
+            this.chunks.add(chunk);
+            return chunk.takeSet();
+        }
+
+        public void reset() {
+            for (Chunk chunk : chunks) {
+                chunk.reset();
+            }
         }
 
         public void destroy() {
-            VK10.vkDestroyDescriptorPool(device.vkDevice(), pool, null);
+            for (Chunk chunk : chunks) {
+                chunk.destroy();
+            }
+            this.chunks.clear();
+        }
+
+        private class Chunk {
+            protected final long pool;
+            protected final LongBuffer sets;
+            private int numAllocated;
+            private int numUsed;
+
+            public Chunk(MemoryStack stack) {
+                Buffer poolSizes = PoolObject.this.buildPoolSizes(stack);
+                VkDescriptorPoolCreateInfo poolInfo = VkDescriptorPoolCreateInfo.calloc(stack)
+                        .sType$Default()
+                        .maxSets(SETS_PER_FRAME)
+                        .pPoolSizes(poolSizes);
+                LongBuffer poolPtr = stack.callocLong(1);
+                Vk11Utils.crashIfFailure(VK10.vkCreateDescriptorPool(device.vkDevice(), poolInfo, null, poolPtr), "Failed to create descriptor pool");
+                pool = poolPtr.get(0);
+                sets = MemoryUtil.memCallocLong(SETS_PER_FRAME);
+                numAllocated = 0;
+                numUsed = 0;
+                preallocateMore(Math.min(SET_PREALLOCATE_COUNT, SETS_PER_FRAME));
+            }
+
+            public void preallocateMore(int count) {
+                count = Math.min(count, SETS_PER_FRAME - numAllocated);
+                assert count > 0 && count <= SET_PREALLOCATE_COUNT;
+                LongBuffer layoutsSlice = MemoryUtil.memSlice(bindGroupLayouts, 0, count);
+                LongBuffer outSetsSlice = MemoryUtil.memSlice(sets, numAllocated, count);
+                try(MemoryStack stack = MemoryStack.stackPush()) {
+                    VkDescriptorSetAllocateInfo allocInfo = VkDescriptorSetAllocateInfo.calloc(stack)
+                            .sType$Default()
+                            .descriptorPool(pool)
+                            .pSetLayouts(layoutsSlice);
+                    assert allocInfo.descriptorSetCount() == count;
+                    Vk11Utils.crashIfFailure(VK10.vkAllocateDescriptorSets(device.vkDevice(), allocInfo, outSetsSlice), "Failed to allocate descriptor set");
+                }
+                numAllocated += count;
+            }
+
+            public void reset() {
+                if(numUsed > RECLAIM_THRESHOLD) {
+                    Vk11Utils.crashIfFailure(VK10.vkResetDescriptorPool(device.vkDevice(), pool, 0), "Failed to reclaim descriptor pool");
+                    numAllocated = 0;
+                    preallocateMore(Math.min(SET_PREALLOCATE_COUNT, SETS_PER_FRAME));
+                }
+                numUsed = 0;
+            }
+
+            public long takeSet() {
+                int nextIdx = numUsed++;
+                if(nextIdx >= numAllocated) {
+                    preallocateMore(Math.min(SET_PREALLOCATE_COUNT, SETS_PER_FRAME - numAllocated));
+                }
+                return sets.get(nextIdx);
+            }
+
+            public void destroy() {
+                VK10.vkDestroyDescriptorPool(device.vkDevice(), pool, null);
+                MemoryUtil.memFree(sets);
+            }
         }
     }
 }
