@@ -27,7 +27,7 @@ dependencies {
 	// Fabric API. This is technically optional, but you probably want it anyway.
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
-	compileOnly "maven.modrinth:AANobbMI:2Yom1N68" // Yes, this is Sodium from Modrinth (26.2-0.9.1-fabric)
+	compileOnly "maven.modrinth:AANobbMI:Q5eO2uNw" // Sodium 0.9.4 for Minecraft 26.4/26.4.1 (fabric)
 }
 
 processResources {
