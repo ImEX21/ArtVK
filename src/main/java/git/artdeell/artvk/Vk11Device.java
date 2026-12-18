@@ -32,6 +32,12 @@ import org.lwjgl.vulkan.*;
 
 @Environment(EnvType.CLIENT)
 public class Vk11Device implements GpuDeviceBackend {
+	private static volatile int activeDeviceApiVersion = 0;
+
+	public static int activeDeviceApiVersion() {
+		return activeDeviceApiVersion;
+	}
+
 	private final Vk11Instance instance;
 	private final VkDevice vkDevice;
     private final IntVMA vmaObj;
@@ -56,6 +62,7 @@ public class Vk11Device implements GpuDeviceBackend {
 		this.vkDevice = vkDevice;
 		this.vmaObj = vma;
 		this.vma = vmaObj.ptr;
+		activeDeviceApiVersion = physicalDevice.normalizedApiVersion();
 
         Vk11PhysicalDevice.Properties properties = physicalDevice.properties();
         features = physicalDevice.features();
@@ -129,6 +136,7 @@ public class Vk11Device implements GpuDeviceBackend {
 
 	@Override
 	public void close() {
+		activeDeviceApiVersion = 0;
 		this.commandEncoder.destroy();
         this.framebufferCache.destroy();
 		this.renderPassCache.destroy();
