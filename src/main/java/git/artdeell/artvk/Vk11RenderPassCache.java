@@ -1,10 +1,14 @@
 package git.artdeell.artvk;
 
+import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
+import com.mojang.renderpearl.api.pipeline.RenderPassLayout;
+import it.unimi.dsi.fastutil.bytes.ByteList;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
+import java.nio.IntBuffer;
 import java.nio.LongBuffer;
-import java.util.ArrayList;
 import java.util.List;
-
-import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import org.lwjgl.system.MemoryStack;
@@ -18,96 +22,154 @@ import org.lwjgl.vulkan.VkSubpassDescription;
 @Environment(EnvType.CLIENT)
 public class Vk11RenderPassCache implements Destroyable {
 	private final Vk11Device device;
-    private final Long2LongOpenHashMap renderPassCache = new Long2LongOpenHashMap();
+	private final Object2ReferenceOpenHashMap<RenderPassLayout, Object2LongMap<AttachmentKey>> renderPassCache = new Object2ReferenceOpenHashMap<>();
 
 	public Vk11RenderPassCache(final Vk11Device device) {
 		this.device = device;
 	}
 
-	public long getOrCreateRenderPass(
-		final int[] colorFormats,
-		final boolean hasDepth,
-		final int depthFormat
-	) {
-		long key = computeRenderPassKey(colorFormats, hasDepth, depthFormat);
-		long cached = this.renderPassCache.get(key);
+	public long getRenderPass(final RenderPassLayout layout) {
+		return this.getRenderPass(layout, new AttachmentKey(0L, 0L));
+	}
+
+	public long getRenderPass(final RenderPassLayout layout, final List<RenderPassDescriptor.Attachment> attachments) {
+		long loadMask = 0L;
+		long storeMask = 0L;
+		for (int i = 0; i < attachments.size(); i++) {
+			RenderPassDescriptor.Attachment attachment = attachments.get(i);
+			if (attachment.load()) {
+				loadMask |= 1L << i;
+			}
+			if (attachment.store()) {
+				storeMask |= 1L << i;
+			}
+		}
+		return this.getRenderPass(layout, new AttachmentKey(loadMask, storeMask));
+	}
+
+	private synchronized long getRenderPass(final RenderPassLayout layout, final AttachmentKey key) {
+		Object2LongMap<AttachmentKey> permutations = this.renderPassCache.computeIfAbsent(layout, ignored -> new Object2LongOpenHashMap<>());
+		long cached = permutations.getLong(key);
 		if (cached != 0L) {
 			return cached;
 		}
 
-		long renderPass = createRenderPass(colorFormats, hasDepth, depthFormat);
-		this.renderPassCache.put(key, renderPass);
+		long renderPass = this.createRenderPass(layout, key);
+		permutations.put(key, renderPass);
 		return renderPass;
 	}
 
-	private long createRenderPass(final int[] colorFormats, final boolean hasDepth, final int depthFormat) {
+	private long createRenderPass(final RenderPassLayout layout, final AttachmentKey key) {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
-			int attachmentCount = colorFormats.length + (hasDepth ? 1 : 0);
+			List<com.mojang.renderpearl.api.GpuFormat> formats = layout.attachmentFormats();
+			int attachmentCount = formats.size();
 			VkAttachmentDescription.Buffer attachments = VkAttachmentDescription.calloc(attachmentCount, stack);
-			List<VkAttachmentReference> colorRefs = new ArrayList<>();
-			VkAttachmentReference depthRef = null;
 
-			for (int i = 0; i < colorFormats.length; i++) {
+			for (int i = 0; i < attachmentCount; i++) {
+				int loadOp = ((key.loadMask() >>> i) & 1L) != 0 ? VK10.VK_ATTACHMENT_LOAD_OP_LOAD : VK10.VK_ATTACHMENT_LOAD_OP_CLEAR;
+				int storeOp = ((key.storeMask() >>> i) & 1L) != 0 ? VK10.VK_ATTACHMENT_STORE_OP_STORE : VK10.VK_ATTACHMENT_STORE_OP_DONT_CARE;
 				VkAttachmentDescription att = attachments.get(i);
-				att.format(colorFormats[i]);
+				att.format(Vk11Const.toVk(formats.get(i)));
 				att.samples(VK10.VK_SAMPLE_COUNT_1_BIT);
-				att.loadOp(VK10.VK_ATTACHMENT_LOAD_OP_LOAD);
-				att.storeOp(VK10.VK_ATTACHMENT_STORE_OP_STORE);
-				att.stencilLoadOp(VK10.VK_ATTACHMENT_LOAD_OP_CLEAR);
-				att.stencilStoreOp(VK10.VK_ATTACHMENT_STORE_OP_STORE);
+				att.loadOp(loadOp);
+				att.storeOp(storeOp);
+				att.stencilLoadOp(loadOp);
+				att.stencilStoreOp(storeOp);
 				att.initialLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
 				att.finalLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
-
-				VkAttachmentReference colorRef = VkAttachmentReference.calloc(stack);
-				colorRef.attachment(i);
-				colorRef.layout(VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-				colorRefs.add(colorRef);
 			}
 
-			if (hasDepth) {
-				VkAttachmentDescription att = attachments.get(colorFormats.length);
-				att.format(depthFormat);
-				att.samples(VK10.VK_SAMPLE_COUNT_1_BIT);
-				att.loadOp(VK10.VK_ATTACHMENT_LOAD_OP_LOAD);
-				att.storeOp(VK10.VK_ATTACHMENT_STORE_OP_STORE);
-				att.stencilLoadOp(VK10.VK_ATTACHMENT_LOAD_OP_CLEAR);
-				att.stencilStoreOp(VK10.VK_ATTACHMENT_STORE_OP_STORE);
-				att.initialLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
-				att.finalLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
+			List<RenderPassLayout.Subpass> subpasses = layout.subpasses();
+			VkSubpassDescription.Buffer vkSubpasses = VkSubpassDescription.calloc(subpasses.size(), stack);
+			long[] usedMasks = new long[subpasses.size()];
+			long allUsedMask = 0L;
 
-				depthRef = VkAttachmentReference.calloc(stack);
-				depthRef.attachment(colorFormats.length);
-				depthRef.layout(VK10.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-			}
+			for (int i = 0; i < subpasses.size(); i++) {
+				RenderPassLayout.Subpass subpass = subpasses.get(i);
+				VkSubpassDescription desc = vkSubpasses.get(i);
+				desc.pipelineBindPoint(VK10.VK_PIPELINE_BIND_POINT_GRAPHICS);
 
-			VkSubpassDescription.Buffer subpass = VkSubpassDescription.calloc(1, stack);
-			subpass.pipelineBindPoint(VK10.VK_PIPELINE_BIND_POINT_GRAPHICS);
-			if (!colorRefs.isEmpty()) {
-				VkAttachmentReference.Buffer colorRefArray = VkAttachmentReference.calloc(colorRefs.size(), stack);
-				for (VkAttachmentReference ref : colorRefs) {
-					colorRefArray.put(ref);
+				ByteList inputs = subpass.inputAttachments();
+				if (!inputs.isEmpty()) {
+					VkAttachmentReference.Buffer inputRefs = VkAttachmentReference.calloc(inputs.size(), stack);
+					for (int j = 0; j < inputs.size(); j++) {
+						int idx = inputs.getByte(j);
+						VkAttachmentReference ref = inputRefs.get(j);
+						ref.attachment(idx);
+						ref.layout(VK10.VK_IMAGE_LAYOUT_GENERAL);
+						if (idx != RenderPassLayout.ATTACHMENT_UNUSED) {
+							usedMasks[i] |= 1L << idx;
+						}
+					}
+					VkSubpassDescription.ninputAttachmentCount(desc.address(), inputs.size());
+					desc.pInputAttachments(inputRefs);
 				}
-				colorRefArray.flip();
-				subpass.pColorAttachments(colorRefArray);
-                subpass.colorAttachmentCount(colorRefs.size());
-			}
-			if (depthRef != null) {
-				subpass.pDepthStencilAttachment(depthRef);
+
+				ByteList colors = subpass.colorAttachments();
+				if (!colors.isEmpty()) {
+					VkAttachmentReference.Buffer colorRefs = VkAttachmentReference.calloc(colors.size(), stack);
+					for (int j = 0; j < colors.size(); j++) {
+						int idx = colors.getByte(j);
+						VkAttachmentReference ref = colorRefs.get(j);
+						ref.attachment(idx);
+						ref.layout(VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+						if (idx != RenderPassLayout.ATTACHMENT_UNUSED) {
+							usedMasks[i] |= 1L << idx;
+						}
+					}
+					desc.colorAttachmentCount(colors.size());
+					desc.pColorAttachments(colorRefs);
+				}
+
+				int depthIdx = subpass.depthStencilAttachment();
+				if (depthIdx != RenderPassLayout.ATTACHMENT_UNUSED) {
+					VkAttachmentReference depthRef = VkAttachmentReference.calloc(stack);
+					depthRef.attachment(depthIdx);
+					depthRef.layout(VK10.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+					desc.pDepthStencilAttachment(depthRef);
+					usedMasks[i] |= 1L << depthIdx;
+				}
+
+				allUsedMask |= usedMasks[i];
 			}
 
-			VkSubpassDependency.Buffer dependency = VkSubpassDependency.calloc(1, stack);
-			dependency.srcSubpass(VK10.VK_SUBPASS_EXTERNAL);
-			dependency.dstSubpass(0);
-			dependency.srcStageMask(VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
-			dependency.dstStageMask(VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
-			dependency.srcAccessMask(0);
-			dependency.dstAccessMask(VK10.VK_ACCESS_MEMORY_READ_BIT | VK10.VK_ACCESS_MEMORY_WRITE_BIT);
+			for (int i = 0; i < subpasses.size(); i++) {
+				long preserveMask = allUsedMask & ~usedMasks[i];
+				int preserveCount = Long.bitCount(preserveMask);
+				if (preserveCount > 0) {
+					IntBuffer preserve = stack.callocInt(preserveCount);
+					int out = 0;
+					for (int bit = 0; bit < attachmentCount; bit++) {
+						if (((preserveMask >>> bit) & 1L) != 0) {
+							preserve.put(out++, bit);
+						}
+					}
+					preserve.flip();
+					VkSubpassDescription desc = vkSubpasses.get(i);
+					VkSubpassDescription.npreserveAttachmentCount(desc.address(), preserveCount);
+					desc.pPreserveAttachments(preserve);
+				}
+			}
+
+			VkSubpassDependency.Buffer dependencies = VkSubpassDependency.calloc(Math.max(1, subpasses.size()), stack);
+			for (int i = 0; i < subpasses.size(); i++) {
+				VkSubpassDependency dependency = dependencies.get(i);
+				dependency.srcSubpass(i == 0 ? VK10.VK_SUBPASS_EXTERNAL : i - 1);
+				dependency.dstSubpass(i);
+				dependency.srcStageMask(VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+				dependency.dstStageMask(VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+				dependency.srcAccessMask(VK10.VK_ACCESS_MEMORY_READ_BIT | VK10.VK_ACCESS_MEMORY_WRITE_BIT);
+				dependency.dstAccessMask(VK10.VK_ACCESS_MEMORY_READ_BIT | VK10.VK_ACCESS_MEMORY_WRITE_BIT);
+			}
 
 			VkRenderPassCreateInfo renderPassInfo = VkRenderPassCreateInfo.calloc(stack)
 				.sType$Default()
 				.pAttachments(attachments)
-				.pSubpasses(subpass)
-				.pDependencies(dependency);
+				.pSubpasses(vkSubpasses)
+				.pDependencies(dependencies);
+			VkRenderPassCreateInfo.nattachmentCount(renderPassInfo.address(), attachmentCount);
+			VkRenderPassCreateInfo.nsubpassCount(renderPassInfo.address(), subpasses.size());
+			VkRenderPassCreateInfo.ndependencyCount(renderPassInfo.address(), subpasses.size());
 
 			LongBuffer pointer = stack.callocLong(1);
 			Vk11Utils.crashIfFailure(VK10.vkCreateRenderPass(device.vkDevice(), renderPassInfo, null, pointer), "Failed to create VkRenderPass");
@@ -115,27 +177,21 @@ public class Vk11RenderPassCache implements Destroyable {
 		}
 	}
 
-	private static long computeRenderPassKey(final int[] colorFormats, final boolean hasDepth, final int depthFormat) {
-		long key = 0;
-		for (int fmt : colorFormats) {
-			key = key * 31 + fmt;
+	private void invalidateRenderPasses() {
+		for (Object2LongMap<AttachmentKey> permutations : this.renderPassCache.values()) {
+			for (it.unimi.dsi.fastutil.longs.LongIterator iterator = permutations.values().longIterator(); iterator.hasNext();) {
+				long renderPass = iterator.nextLong();
+				VK10.vkDestroyRenderPass(device.vkDevice(), renderPass, null);
+			}
 		}
-		key = key * 31 + (hasDepth ? 1 : 0);
-		if (hasDepth) {
-			key = key * 31 + depthFormat;
-		}
-		return key;
+		this.renderPassCache.clear();
 	}
-
-    private void invalidateRenderPasses() {
-        for (long rp : this.renderPassCache.values()) {
-            VK10.vkDestroyRenderPass(device.vkDevice(), rp, null);
-        }
-        this.renderPassCache.clear();
-    }
 
 	@Override
 	public void destroy() {
 		this.invalidateRenderPasses();
+	}
+
+	private record AttachmentKey(long loadMask, long storeMask) {
 	}
 }

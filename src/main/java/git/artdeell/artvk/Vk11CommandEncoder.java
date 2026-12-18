@@ -1,21 +1,19 @@
 package git.artdeell.artvk;
 
-import com.mojang.blaze3d.buffers.GpuBuffer;
-import com.mojang.blaze3d.buffers.GpuBufferSlice;
-import com.mojang.blaze3d.buffers.GpuFence;
-import com.mojang.blaze3d.systems.CommandEncoderBackend;
-import com.mojang.blaze3d.systems.GpuQueryPool;
-import com.mojang.blaze3d.systems.RenderPass;
-import com.mojang.blaze3d.systems.RenderPassBackend;
-import com.mojang.blaze3d.systems.RenderPassDescriptor;
-import com.mojang.blaze3d.systems.TransientMemory;
-import com.mojang.blaze3d.textures.GpuTexture;
-import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.renderpearl.api.buffers.TransientMemory;
+import com.mojang.renderpearl.api.commands.GpuFence;
+import com.mojang.renderpearl.api.commands.GpuQueryPool;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.backend.api.CommandEncoderBackend;
+import com.mojang.renderpearl.backend.api.RenderPassBackend;
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
 import java.util.List;
-import java.util.Optional;
-import java.util.OptionalDouble;
 
 import git.artdeell.ArtVK;
 import net.fabricmc.api.EnvType;
@@ -190,67 +188,55 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
     @Override
     public @NotNull RenderPassBackend createRenderPass(final RenderPassDescriptor descriptor) {
         try(MemoryStack memoryStack = MemoryStack.stackPush()) {
-            List<RenderPassDescriptor.Attachment<@NotNull Optional<Vector4fc>>> colorAttachments = descriptor.colorAttachments();
-            RenderPassDescriptor.Attachment<@NotNull OptionalDouble> depthAttachment = descriptor.depthAttachment();
-            int colorCount = colorAttachments.size();
+            List<RenderPassDescriptor.Attachment> attachments = descriptor.attachments();
+            int attachmentCount = attachments.size();
+            int width = attachments.getFirst().textureView().getWidth(0);
+            int height = attachments.getFirst().textureView().getHeight(0);
 
-            boolean hasDepth = depthAttachment != null;
-            Vk11GpuTextureView[] attachmentViews = new Vk11GpuTextureView[colorCount + (hasDepth ? 1 : 0)];
+            VkCommandBuffer commandBuffer = this.commandBuffer();
+            this.device.instance().debug().beginDebugGroup(commandBuffer, descriptor.label());
 
-            VkClearValue.Buffer clearValues = VkClearValue.calloc(attachmentViews.length, memoryStack);
-            int[] colorFormats = new int[colorCount];
-            int depthFormat = VK10.VK_FORMAT_UNDEFINED;
+            RenderPass.RenderArea renderArea = descriptor.renderArea();
+            if (renderArea == null) {
+                renderArea = new RenderPass.RenderArea(0, 0, width, height);
+            }
 
-            for (int i = 0; i < colorCount; i++) {
-                RenderPassDescriptor.Attachment<@NotNull Optional<Vector4fc>> attachment = colorAttachments.get(i);
-                if(attachment == null) {
-                    attachmentViews[i] = null;
-                    colorFormats[i] = VK10.VK_FORMAT_UNDEFINED;
-                    continue;
-                }
+            long renderPass = this.device.renderPassCache().getRenderPass(descriptor.layout(), attachments);
+            Vk11GpuTextureView[] attachmentViews = new Vk11GpuTextureView[attachmentCount];
+            VkClearValue.Buffer clearValues = VkClearValue.calloc(attachmentCount, memoryStack);
+
+            for (int i = 0; i < attachmentCount; i++) {
+                RenderPassDescriptor.Attachment attachment = attachments.get(i);
                 Vk11GpuTextureView textureView = (Vk11GpuTextureView)attachment.textureView();
-                textureView.disableTransferMode(memoryStack, currentCommandBuffer);
+                textureView.disableTransferMode(memoryStack, commandBuffer);
                 attachmentViews[i] = textureView;
-                colorFormats[i] = Vk11Const.toVk(textureView.texture().getFormat());
-                if(attachment.clearValue().isPresent()) {
-                    Vk11Utils.putArgb(clearValues.get(i).color(), attachment.clearValue().get());
+                RenderPassDescriptor.Attachment.ClearValue clearValue = attachment.clearValue();
+                if (clearValue != null) {
+                    Vk11GpuTexture texture = textureView.texture();
+                    VkClearValue vkClearValue = clearValues.get(i);
+                    if (texture.getFormat().hasColorAspect()) {
+                        Vk11Utils.putArgb(vkClearValue.color(), clearValue.color());
+                    }
+                    if (texture.getFormat().hasDepthAspect() || texture.getFormat().hasStencilAspect()) {
+                        vkClearValue.depthStencil().depth(clearValue.depth()).stencil(clearValue.stencil() & 0xFF);
+                    }
                 }
             }
-            if(hasDepth) {
-                attachmentViews[colorCount] = (Vk11GpuTextureView) depthAttachment.textureView();
-                depthFormat = Vk11Const.toVk(depthAttachment.textureView().texture().getFormat());
-                if(depthAttachment.clearValue().isPresent()) {
-                    clearValues.get(colorCount).depthStencil().depth((float) depthAttachment.clearValue().getAsDouble());
-                }
-            }
-
-            this.device.instance().debug().beginDebugGroup(this.commandBuffer(), descriptor.label());
-
-            int width = 0, height = 0;
-            for(Vk11GpuTextureView view : attachmentViews) {
-                if(view == null) continue;
-                width = view.getWidth(0);
-                height = view.getHeight(0);
-                break;
-            }
-
-            long renderPass = this.device.renderPassCache().getOrCreateRenderPass(colorFormats, hasDepth, depthFormat);
 
             long framebuffer = this.device.framebufferCache().getOrCreateFramebuffer(renderPass, width, height, attachmentViews);
 
-            // Begin render pass
             VkRenderPassBeginInfo renderPassBeginInfo = VkRenderPassBeginInfo.calloc(memoryStack).sType$Default();
             renderPassBeginInfo.renderPass(renderPass);
             renderPassBeginInfo.framebuffer(framebuffer);
-            renderPassBeginInfo.renderArea().offset().set(descriptor.renderArea != null ? descriptor.renderArea.x() : 0, descriptor.renderArea != null ? descriptor.renderArea.y() : 0);
-            renderPassBeginInfo.renderArea().extent().set(width, height);
+            renderPassBeginInfo.renderArea().offset().set(renderArea.x(), renderArea.y());
+            renderPassBeginInfo.renderArea().extent().set(renderArea.width(), renderArea.height());
             renderPassBeginInfo.pClearValues(clearValues);
-            renderPassBeginInfo.clearValueCount(attachmentViews.length);
+            renderPassBeginInfo.clearValueCount(attachmentCount);
 
-            VK10.vkCmdBeginRenderPass(this.commandBuffer(), renderPassBeginInfo, VK10.VK_SUBPASS_CONTENTS_INLINE);
+            VK10.vkCmdBeginRenderPass(commandBuffer, renderPassBeginInfo, VK10.VK_SUBPASS_CONTENTS_INLINE);
 
             this.currentRenderPass = new Vk11RenderPass(
-                    this.device, this, this.commandBuffer(), descriptor.renderArea, width, height, hasDepth, descriptor.label()
+                    this.device, this, commandBuffer, renderArea, width, height, descriptor.label()
             );
             return this.currentRenderPass;
         }
@@ -332,56 +318,24 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
 	}
 
 	@Override
-	public void clearColorAndDepthTextures(
-		final GpuTexture colorTexture,
-		final @NotNull Vector4fc clearColor,
-		final @NotNull GpuTexture depthTexture,
-		final double clearDepth,
-		final int regionX,
-		final int regionY,
-		final int regionWidth,
-		final int regionHeight
-	) {
-		try (
-			GpuTextureView colorTextureView = this.device.createTextureView(colorTexture);
-			GpuTextureView depthTextureView = this.device.createTextureView(depthTexture);
-			MemoryStack stack = MemoryStack.stackPush()
-		) {
-            ((Vk11GpuTexture) colorTexture).postTransferBarrier(stack, this.commandBuffer());
-
-			this.createRenderPass(
-				RenderPassDescriptor.create(() -> "ClearColorDepthTextures")
-					.withColorAttachment(colorTextureView)
-					.withDepthAttachment(depthTextureView)
-					.withRenderArea(new RenderPass.RenderArea(0, 0, colorTexture.getWidth(0), colorTexture.getHeight(0)))
-			);
-			assert this.currentRenderPass != null;
-			org.lwjgl.vulkan.VkClearRect.Buffer rects = org.lwjgl.vulkan.VkClearRect.calloc(1, stack);
-			rects.baseArrayLayer(0);
-			rects.layerCount(1);
-			rects.rect().offset().set(regionX, regionY);
-			rects.rect().extent().set(regionWidth, regionHeight);
-			org.lwjgl.vulkan.VkClearAttachment.Buffer attachments = org.lwjgl.vulkan.VkClearAttachment.calloc(2, stack);
-			VkClearValue colorClearValue = VkClearValue.calloc(stack);
-			Vk11Utils.putArgb(colorClearValue.color(), clearColor);
-			attachments.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT);
-			attachments.clearValue(colorClearValue);
-			VkClearValue depthClearValue = VkClearValue.calloc(stack);
-			VkClearDepthStencilValue clearValue = depthClearValue.depthStencil();
-			clearValue.depth((float)clearDepth);
-			attachments.position(1);
-			attachments.aspectMask(VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
-			attachments.clearValue(depthClearValue);
-			attachments.position(0);
-			VK10.vkCmdClearAttachments(this.commandBuffer(), attachments, rects);
-			this.submitRenderPass();
+	public void clearDepthTexture(final @NotNull GpuTexture depthTexture, final double clearDepth) {
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			this.clearDepthTextureUnsynced(stack, depthTexture, clearDepth);
+			this.memoryBarrier(stack);
 		}
 	}
 
 	@Override
-	public void clearDepthTexture(final @NotNull GpuTexture depthTexture, final double clearDepth) {
+	public void clearStencilTexture(final @NotNull GpuTexture stencilTexture, final byte clearStencil) {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
-			this.clearDepthTextureUnsynced(stack, depthTexture, clearDepth);
+			VkClearDepthStencilValue vkClearStencil = VkClearDepthStencilValue.calloc(stack).stencil(clearStencil & 0xFF);
+			VkImageSubresourceRange subresourceRange = VkImageSubresourceRange.calloc(stack);
+			subresourceRange.baseMipLevel(0);
+			subresourceRange.levelCount(stencilTexture.getMipLevels());
+			subresourceRange.baseArrayLayer(0);
+			subresourceRange.layerCount(1);
+			subresourceRange.aspectMask(VK10.VK_IMAGE_ASPECT_STENCIL_BIT);
+			VK10.vkCmdClearDepthStencilImage(this.commandBuffer(), ((Vk11GpuTexture)stencilTexture).vkImage(), VK10.VK_IMAGE_LAYOUT_GENERAL, vkClearStencil, subresourceRange);
 			this.memoryBarrier(stack);
 		}
 	}
@@ -481,21 +435,9 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
 
 	@Override
 	public void copyTextureToBuffer(
-            final @NotNull GpuTexture source,
-            final @NotNull GpuBuffer destination,
-            final long offset,
-            final @NotNull Runnable callback,
-            final int mipLevel
-    ) {
-		this.copyTextureToBuffer(source, destination, offset, callback, mipLevel, 0, 0, source.getWidth(mipLevel), source.getHeight(mipLevel));
-	}
-
-	@Override
-	public void copyTextureToBuffer(
 		final GpuTexture source,
 		final @NotNull GpuBuffer destination,
 		final long offset,
-		final @NotNull Runnable callback,
 		final int mipLevel,
 		final int x,
 		final int y,
@@ -517,8 +459,6 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
 			VK10.vkCmdCopyImageToBuffer(this.commandBuffer(), ((Vk11GpuTexture)source).vkImage(), VK10.VK_IMAGE_LAYOUT_GENERAL, ((Vk11GpuBuffer)destination).vkBuffer(), copy);
 			this.memoryBarrier(stack);
 		}
-
-		this.queueForDestroy(callback::run);
 	}
 
 	@Override
