@@ -261,20 +261,25 @@ public class Vk11PhysicalDevice implements AutoCloseable {
                         device.hasDeviceExtension(KHRVertexAttributeDivisor.VK_KHR_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME) || deviceApiVersion >= VK14.VK_API_VERSION_1_4;
                 boolean multiDraw = device.hasDeviceExtension(EXTMultiDraw.VK_EXT_MULTI_DRAW_EXTENSION_NAME);
 
+                long pNext = 0L;
                 if (shaderDrawParameters) {
                     drawParametersFeatures = VkPhysicalDeviceShaderDrawParametersFeatures.calloc(stack).sType$Default();
-                    features.pNext(drawParametersFeatures);
+                    drawParametersFeatures.pNext(pNext);
+                    pNext = drawParametersFeatures.address();
                 }
 
                 if (vertexAttribDivisor) {
                     divisorFeatures = VkPhysicalDeviceVertexAttributeDivisorFeatures.calloc(stack).sType$Default();
-                    features.pNext(divisorFeatures);
+                    divisorFeatures.pNext(pNext);
+                    pNext = divisorFeatures.address();
                 }
 
                 if (multiDraw) {
                     multiDrawFeatures = VkPhysicalDeviceMultiDrawFeaturesEXT.calloc(stack).sType$Default();
-                    features.pNext(multiDrawFeatures);
+                    multiDrawFeatures.pNext(pNext);
+                    pNext = multiDrawFeatures.address();
                 }
+                features.pNext(pNext);
 
                 switch (queryMode) {
                     case PROPERTIES_VK11 -> VK11.vkGetPhysicalDeviceFeatures2(device.vkPhysicalDevice(), features);
@@ -305,12 +310,14 @@ public class Vk11PhysicalDevice implements AutoCloseable {
             createInfo.pEnabledFeatures(basicFeatures);
 
             Set<String> enabledExts = new HashSet<>(3);
+            long pNext = 0L;
 
             if (shaderDrawParameters) {
                 VkPhysicalDeviceShaderDrawParametersFeatures drawParametersFeatures =
                         VkPhysicalDeviceShaderDrawParametersFeatures.calloc(memoryStack).sType$Default();
                 drawParametersFeatures.shaderDrawParameters(true);
-                createInfo.pNext(drawParametersFeatures);
+                drawParametersFeatures.pNext(pNext);
+                pNext = drawParametersFeatures.address();
                 if (device.hasDeviceExtension(KHRShaderDrawParameters.VK_KHR_SHADER_DRAW_PARAMETERS_EXTENSION_NAME))
                     enabledExts.add(KHRShaderDrawParameters.VK_KHR_SHADER_DRAW_PARAMETERS_EXTENSION_NAME);
             }
@@ -319,7 +326,8 @@ public class Vk11PhysicalDevice implements AutoCloseable {
                 VkPhysicalDeviceVertexAttributeDivisorFeatures attributeDivisorFeatures =
                         VkPhysicalDeviceVertexAttributeDivisorFeatures.calloc(memoryStack).sType$Default();
                 attributeDivisorFeatures.vertexAttributeInstanceRateDivisor(true);
-                createInfo.pNext(attributeDivisorFeatures);
+                attributeDivisorFeatures.pNext(pNext);
+                pNext = attributeDivisorFeatures.address();
                 if (device.hasDeviceExtension(EXTVertexAttributeDivisor.VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME))
                     enabledExts.add(EXTVertexAttributeDivisor.VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
                 else if (device.hasDeviceExtension(KHRVertexAttributeDivisor.VK_KHR_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME))
@@ -330,9 +338,11 @@ public class Vk11PhysicalDevice implements AutoCloseable {
                 VkPhysicalDeviceMultiDrawFeaturesEXT multiDrawFeatures =
                         VkPhysicalDeviceMultiDrawFeaturesEXT.calloc(memoryStack).sType$Default();
                 multiDrawFeatures.multiDraw(true);
-                createInfo.pNext(multiDrawFeatures);
+                multiDrawFeatures.pNext(pNext);
+                pNext = multiDrawFeatures.address();
                 enabledExts.add(EXTMultiDraw.VK_EXT_MULTI_DRAW_EXTENSION_NAME);
             }
+            createInfo.pNext(pNext);
 
             if(device.hasDeviceExtension(KHRMaintenance3.VK_KHR_MAINTENANCE3_EXTENSION_NAME)) {
                 enabledExts.add(KHRMaintenance3.VK_KHR_MAINTENANCE3_EXTENSION_NAME);
@@ -373,7 +383,8 @@ public class Vk11PhysicalDevice implements AutoCloseable {
             long maxMemoryAllocationSize,
             int maxColorAttachments,
             int maxDrawIndirectCount,
-            int maxTexelBufferElements
+            int maxTexelBufferElements,
+            int maxMultiDrawCount
     ) {
 
         private static Properties basicProperties(VkPhysicalDeviceProperties properties) {
@@ -392,7 +403,8 @@ public class Vk11PhysicalDevice implements AutoCloseable {
                     Long.MAX_VALUE,
                     limits.maxColorAttachments(),
                     limits.maxDrawIndirectCount(),
-                    limits.maxTexelBufferElements()
+                    limits.maxTexelBufferElements(),
+                    Integer.MAX_VALUE
             );
         }
 
@@ -403,19 +415,29 @@ public class Vk11PhysicalDevice implements AutoCloseable {
                 VkPhysicalDeviceLimits limits = properties.limits();
                 VkPhysicalDeviceMaintenance3Properties m3Properties = null;
                 VkPhysicalDeviceDriverProperties driverProperties = null;
+                VkPhysicalDeviceMultiDrawPropertiesEXT multiDrawProperties = null;
                 VK10.vkGetPhysicalDeviceProperties(device.vkPhysicalDevice, properties);
                 if(propertiesMode == PROPERTIES_VK10) return basicProperties(properties);
 
                 int apiVersion = properties.apiVersion();
+                long pNext = 0L;
 
                 if(device.hasDeviceExtension(KHRMaintenance3.VK_KHR_MAINTENANCE3_EXTENSION_NAME) || apiVersion >= VK11.VK_API_VERSION_1_1) {
                     m3Properties = VkPhysicalDeviceMaintenance3Properties.calloc(memoryStack).sType$Default();
-                    extendedProperties.pNext(m3Properties);
+                    m3Properties.pNext(pNext);
+                    pNext = m3Properties.address();
                 }
                 if(device.hasDeviceExtension(KHRDriverProperties.VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME) || apiVersion >= VK12.VK_API_VERSION_1_2) {
                     driverProperties = VkPhysicalDeviceDriverProperties.calloc(memoryStack).sType$Default();
-                    extendedProperties.pNext(driverProperties);
+                    driverProperties.pNext(pNext);
+                    pNext = driverProperties.address();
                 }
+                if(device.hasDeviceExtension(EXTMultiDraw.VK_EXT_MULTI_DRAW_EXTENSION_NAME)) {
+                    multiDrawProperties = VkPhysicalDeviceMultiDrawPropertiesEXT.calloc(memoryStack).sType$Default();
+                    multiDrawProperties.pNext(pNext);
+                    pNext = multiDrawProperties.address();
+                }
+                extendedProperties.pNext(pNext);
 
                 switch (propertiesMode) {
                     case PROPERTIES_VK11 -> VK11.vkGetPhysicalDeviceProperties2(device.vkPhysicalDevice(), extendedProperties);
@@ -425,6 +447,13 @@ public class Vk11PhysicalDevice implements AutoCloseable {
                 long maxMemoryAllocationSize = Long.MAX_VALUE;
                 if(m3Properties != null && m3Properties.maxMemoryAllocationSize() > 0L) {
                     maxMemoryAllocationSize = m3Properties.maxMemoryAllocationSize();
+                }
+                int maxMultiDrawCount = Integer.MAX_VALUE;
+                if (multiDrawProperties != null) {
+                    int rawMaxMultiDrawCount = multiDrawProperties.maxMultiDrawCount();
+                    maxMultiDrawCount = Integer.compareUnsigned(rawMaxMultiDrawCount, Integer.MAX_VALUE) > 0
+                            ? Integer.MAX_VALUE
+                            : rawMaxMultiDrawCount;
                 }
 
                 return new Properties(
@@ -441,7 +470,8 @@ public class Vk11PhysicalDevice implements AutoCloseable {
                         maxMemoryAllocationSize,
                         limits.maxColorAttachments(),
                         limits.maxDrawIndirectCount(),
-                        limits.maxTexelBufferElements()
+                        limits.maxTexelBufferElements(),
+                        maxMultiDrawCount
                 );
             }
         }

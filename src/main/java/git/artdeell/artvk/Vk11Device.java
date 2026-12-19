@@ -88,7 +88,7 @@ public class Vk11Device implements GpuDeviceBackend {
                 properties.minUniformBufferOffsetAlignment(),
 				properties.maxImageDimension2D(),
 				properties.maxMemoryAllocationSize() <= 0L ? Long.MAX_VALUE : properties.maxMemoryAllocationSize(),
-				Integer.MAX_VALUE,
+				properties.maxMultiDrawCount(),
 				maxDrawIndirectCount,
 				maxTexelBufferElements
 			),
