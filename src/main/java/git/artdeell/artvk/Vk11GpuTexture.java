@@ -66,7 +66,7 @@ public class Vk11GpuTexture extends BaseGpuTexture implements Destroyable {
 			barrier.dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED);
 			barrier.image(this.vkImage);
 			VkImageSubresourceRange subresourceRange = barrier.subresourceRange();
-			subresourceRange.aspectMask(this.getFormat().hasColorAspect() ? VK10.VK_IMAGE_ASPECT_COLOR_BIT : VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
+			subresourceRange.aspectMask(Vk11Const.formatAspectMask(this.getFormat()));
 			subresourceRange.baseMipLevel(0);
 			subresourceRange.levelCount(this.getMipLevels());
 			subresourceRange.baseArrayLayer(0);
