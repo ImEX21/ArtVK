@@ -37,6 +37,10 @@ public final class Vk11Const {
 			vkUsage |= VK10.VK_IMAGE_USAGE_SAMPLED_BIT;
 		}
 
+		if (Vk11Utils.hasAllBits(usage, GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_RENDER_ATTACHMENT)) {
+			vkUsage |= VK10.VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+		}
+
 		if ((usage & GpuTexture.USAGE_COPY_DST) != 0) {
 			vkUsage |= VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 		}

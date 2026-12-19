@@ -29,22 +29,25 @@ public class Vk11RenderPassCache implements Destroyable {
 	}
 
 	public long getRenderPass(final RenderPassLayout layout) {
-		return this.getRenderPass(layout, new AttachmentKey(0L, 0L));
+		return this.getRenderPass(layout, new AttachmentKey(0L, 0L, 0L));
 	}
 
 	public long getRenderPass(final RenderPassLayout layout, final List<RenderPassDescriptor.Attachment> attachments) {
+		long clearMask = 0L;
 		long loadMask = 0L;
 		long storeMask = 0L;
 		for (int i = 0; i < attachments.size(); i++) {
 			RenderPassDescriptor.Attachment attachment = attachments.get(i);
-			if (attachment.load()) {
+			if (attachment.clearValue() != null) {
+				clearMask |= 1L << i;
+			} else if (attachment.load()) {
 				loadMask |= 1L << i;
 			}
 			if (attachment.store()) {
 				storeMask |= 1L << i;
 			}
 		}
-		return this.getRenderPass(layout, new AttachmentKey(loadMask, storeMask));
+		return this.getRenderPass(layout, new AttachmentKey(clearMask, loadMask, storeMask));
 	}
 
 	private synchronized long getRenderPass(final RenderPassLayout layout, final AttachmentKey key) {
@@ -66,8 +69,17 @@ public class Vk11RenderPassCache implements Destroyable {
 			VkAttachmentDescription.Buffer attachments = VkAttachmentDescription.calloc(attachmentCount, stack);
 
 			for (int i = 0; i < attachmentCount; i++) {
-				int loadOp = ((key.loadMask() >>> i) & 1L) != 0 ? VK10.VK_ATTACHMENT_LOAD_OP_LOAD : VK10.VK_ATTACHMENT_LOAD_OP_CLEAR;
-				int storeOp = ((key.storeMask() >>> i) & 1L) != 0 ? VK10.VK_ATTACHMENT_STORE_OP_STORE : VK10.VK_ATTACHMENT_STORE_OP_DONT_CARE;
+				boolean clear = ((key.clearMask() >>> i) & 1L) != 0L;
+				boolean load = ((key.loadMask() >>> i) & 1L) != 0L;
+				int loadOp;
+				if (clear) {
+					loadOp = VK10.VK_ATTACHMENT_LOAD_OP_CLEAR;
+				} else if (load) {
+					loadOp = VK10.VK_ATTACHMENT_LOAD_OP_LOAD;
+				} else {
+					loadOp = VK10.VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+				}
+				int storeOp = ((key.storeMask() >>> i) & 1L) != 0L ? VK10.VK_ATTACHMENT_STORE_OP_STORE : VK10.VK_ATTACHMENT_STORE_OP_DONT_CARE;
 				VkAttachmentDescription att = attachments.get(i);
 				att.format(Vk11Const.toVk(formats.get(i)));
 				att.samples(VK10.VK_SAMPLE_COUNT_1_BIT);
@@ -75,7 +87,7 @@ public class Vk11RenderPassCache implements Destroyable {
 				att.storeOp(storeOp);
 				att.stencilLoadOp(loadOp);
 				att.stencilStoreOp(storeOp);
-				att.initialLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
+				att.initialLayout(loadOp != VK10.VK_ATTACHMENT_LOAD_OP_DONT_CARE ? VK10.VK_IMAGE_LAYOUT_GENERAL : VK10.VK_IMAGE_LAYOUT_UNDEFINED);
 				att.finalLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
 			}
 
@@ -192,6 +204,6 @@ public class Vk11RenderPassCache implements Destroyable {
 		this.invalidateRenderPasses();
 	}
 
-	private record AttachmentKey(long loadMask, long storeMask) {
+	private record AttachmentKey(long clearMask, long loadMask, long storeMask) {
 	}
 }
