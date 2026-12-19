@@ -13,6 +13,7 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.function.Supplier;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -113,6 +114,9 @@ public class Vk11RenderPass implements RenderPassBackend {
 		if (!newPipeline.isValid()) {
 			throw new IllegalStateException("Pipeline is not valid (may contain invalid shaders?)");
 		}
+		if (this.pipeline == newPipeline) {
+			return;
+		}
 
 		this.pipeline = newPipeline;
 		this.anyDescriptorDirty = true;
@@ -124,6 +128,9 @@ public class Vk11RenderPass implements RenderPassBackend {
 	public void setUniform(final int index, final @Nullable Object value) {
 		if (index < 0) {
 			throw new IllegalArgumentException("Negative uniform index");
+		}
+		if (index < this.uniforms.length && Objects.equals(this.uniforms[index], value)) {
+			return;
 		}
 		if (this.uniforms.length <= index) {
 			this.uniforms = Arrays.copyOf(this.uniforms, index + 1);
