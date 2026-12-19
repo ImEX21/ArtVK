@@ -574,6 +574,7 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
 			Vk11QueryPool queryPool = (Vk11QueryPool)this.device.createTimestampQueryPool(1)
 		) {
 			VkCommandBuffer commandBuffer = this.allocateAndBeginTransientCommandBuffer();
+			VK10.vkCmdResetQueryPool(commandBuffer, queryPool.vkQueryPool(), 0, 1);
 			VK10.vkCmdWriteTimestamp(commandBuffer, VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queryPool.vkQueryPool(), 0);
 			Vk11Utils.crashIfFailure(VK10.vkEndCommandBuffer(commandBuffer), "Failed to end VkCommandBuffer");
 
@@ -583,7 +584,7 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
 
 			LongBuffer timestampPtr = stack.callocLong(1);
 			Vk11Utils.crashIfFailure(
-                    VK10.vkGetQueryPoolResults(this.device.vkDevice(), queryPool.vkQueryPool(), 0, 1, timestampPtr, 0L, VK10.VK_QUERY_RESULT_64_BIT | VK10.VK_QUERY_RESULT_WITH_AVAILABILITY_BIT), "Cannot fetch current timestamp"
+                    VK10.vkGetQueryPoolResults(this.device.vkDevice(), queryPool.vkQueryPool(), 0, 1, timestampPtr, Long.BYTES, VK10.VK_QUERY_RESULT_64_BIT | VK10.VK_QUERY_RESULT_WAIT_BIT), "Cannot fetch current timestamp"
 			);
 			return timestampPtr.get(0);
 		}
