@@ -20,6 +20,7 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.vma.Vma;
 import org.lwjgl.util.vma.VmaAllocationCreateInfo;
+import org.lwjgl.util.vma.VmaAllocationInfo;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkBufferCopy;
 import org.lwjgl.vulkan.VkBufferCreateInfo;
@@ -38,6 +39,9 @@ public class Vk11TransientMemory implements TransientMemory, Destroyable {
 	private final Vk11Device device;
 	private final Vk11CommandEncoder encoder;
 	private final boolean useDeviceMemoryForMappedGpuStaging;
+	private final int[] memoryTypeToHeapMap = new int[32];
+	private final int expectedCpuMemoryHeap;
+	private final int expectedGpuMemoryHeap;
 	private final TransientBlockAllocator<TransientBlockAllocator.Allocator.CpuBlock> cpuBlockAllocator = new TransientBlockAllocator<>(
 		BLOCK_SIZE, MAX_CPU_ALIGNMENT, TransientBlockAllocator.Allocator.CpuBlock.memalloc()
 	);
@@ -52,11 +56,16 @@ public class Vk11TransientMemory implements TransientMemory, Destroyable {
 		this.device = device;
 		this.encoder = encoder;
 
+		int expectedCpuHeap = -1;
+		int expectedGpuHeap = -1;
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkPhysicalDeviceMemoryProperties memoryProperties = VkPhysicalDeviceMemoryProperties.calloc(stack);
 			VK10.vkGetPhysicalDeviceMemoryProperties(device.vkDevice().getPhysicalDevice(), memoryProperties);
 			int heapCount = memoryProperties.memoryHeapCount();
 			int typeCount = memoryProperties.memoryTypeCount();
+			for (int i = 0; i < typeCount; i++) {
+				this.memoryTypeToHeapMap[i] = memoryProperties.memoryTypes(i).heapIndex();
+			}
 			int largestDeviceLocalHeapIndex = -1;
 			long largestDeviceLocalHeapSize = -1L;
 
@@ -80,7 +89,34 @@ public class Vk11TransientMemory implements TransientMemory, Destroyable {
 			}
 
 			this.useDeviceMemoryForMappedGpuStaging = largestHeapIsHostVisibleAndCoherent;
+			expectedGpuHeap = largestDeviceLocalHeapIndex;
+			if (this.useDeviceMemoryForMappedGpuStaging) {
+				expectedCpuHeap = largestDeviceLocalHeapIndex;
+			} else {
+				int backupCpuHeap = -1;
+				for (int i = 0; i < typeCount; i++) {
+					VkMemoryType typeProperties = memoryProperties.memoryTypes(i);
+					if (Vk11Utils.hasAllBits(typeProperties.propertyFlags(), VK10.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK10.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
+						if (backupCpuHeap == -1) {
+							backupCpuHeap = typeProperties.heapIndex();
+						}
+						VkMemoryHeap heapProperties = memoryProperties.memoryHeaps(typeProperties.heapIndex());
+						if (!Vk11Utils.hasAnyBit(heapProperties.flags(), VK10.VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)) {
+							expectedCpuHeap = typeProperties.heapIndex();
+							break;
+						}
+					}
+				}
+				if (expectedCpuHeap == -1) {
+					if (backupCpuHeap == -1) {
+						throw new IllegalStateException("Could not select heap for CPU allocations");
+					}
+					expectedCpuHeap = backupCpuHeap;
+				}
+			}
 		}
+		this.expectedCpuMemoryHeap = expectedCpuHeap;
+		this.expectedGpuMemoryHeap = expectedGpuHeap;
 
 		this.stagingBlockAllocator = new TransientBlockAllocator<>(
 			BLOCK_SIZE, MAX_GPU_ALIGNMENT, TransientBlockAllocator.Allocator.create(size -> this.allocateVulkanBlock(size, true), this::freeVulkanBlock)
@@ -157,10 +193,13 @@ public class Vk11TransientMemory implements TransientMemory, Destroyable {
 			bufferCreateInfo.sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
 			bufferCreateInfo.pQueueFamilyIndices(null);
 			VmaAllocationCreateInfo allocCreateInfo = VmaAllocationCreateInfo.calloc(stack);
-			if (staging) {
+			int expectedHeap;
+			if (staging && !this.useDeviceMemoryForMappedGpuStaging) {
 				allocCreateInfo.usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_HOST);
+				expectedHeap = this.expectedCpuMemoryHeap;
 			} else {
 				allocCreateInfo.usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE);
+				expectedHeap = this.expectedGpuMemoryHeap;
 			}
 
 			if (this.useDeviceMemoryForMappedGpuStaging || staging) {
@@ -170,15 +209,18 @@ public class Vk11TransientMemory implements TransientMemory, Destroyable {
 
 			LongBuffer bufferPtr = stack.callocLong(1);
 			PointerBuffer allocPtr = stack.callocPointer(1);
-			int result = Vma.vmaCreateBuffer(this.device.vma(), bufferCreateInfo, allocCreateInfo, bufferPtr, allocPtr, null);
+			VmaAllocationInfo allocationInfo = VmaAllocationInfo.calloc(stack);
+			int result = Vma.vmaCreateBuffer(this.device.vma(), bufferCreateInfo, allocCreateInfo, bufferPtr, allocPtr, allocationInfo);
 			Vk11Utils.crashIfFailure(result, "Failed to allocate VkBuffer");
 			PointerBuffer hostPtrPtr = stack.callocPointer(1);
 			if (staging || this.useDeviceMemoryForMappedGpuStaging) {
 				Vk11Utils.crashIfFailure(Vma.vmaMapMemory(this.device.vma(), allocPtr.get(0), hostPtrPtr), "Failed to map buffer");
 			}
+			int allocatedHeap = this.memoryTypeToHeapMap[allocationInfo.memoryType()];
+			boolean suboptimal = allocatedHeap != expectedHeap;
 
 			this.device.instance().debug().setObjectName(this.device.vkDevice(), VK10.VK_OBJECT_TYPE_BUFFER, bufferPtr.get(0), "Vk11 Transient Memory Buffer");
-			return new Vk11TransientMemory.VulkanAllocation(bufferPtr.get(0), allocPtr.get(0), hostPtrPtr.get(0), size);
+			return new Vk11TransientMemory.VulkanAllocation(bufferPtr.get(0), allocPtr.get(0), hostPtrPtr.get(0), size, suboptimal);
 		}
 	}
 
@@ -402,10 +444,10 @@ public class Vk11TransientMemory implements TransientMemory, Destroyable {
 	}
 
 	@Environment(EnvType.CLIENT)
-	private record VulkanAllocation(long vkBuffer, long vmaAllocation, long hostPtr, long size) implements TransientBlockAllocator.Allocator.Block {
+	private record VulkanAllocation(long vkBuffer, long vmaAllocation, long hostPtr, long size, boolean suboptimal) implements TransientBlockAllocator.Allocator.Block {
 		@Override
 		public boolean suboptimal() {
-			return false;
+			return suboptimal;
 		}
 	}
 
@@ -413,7 +455,7 @@ public class Vk11TransientMemory implements TransientMemory, Destroyable {
 	private record TransferPair(VulkanAllocation first, VulkanAllocation second) implements TransientBlockAllocator.Allocator.Block {
 		@Override
 		public boolean suboptimal() {
-			return false;
+			return first.suboptimal() || second.suboptimal();
 		}
 	}
 }
