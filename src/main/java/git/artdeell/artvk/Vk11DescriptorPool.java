@@ -41,8 +41,18 @@ public class Vk11DescriptorPool implements Destroyable {
 			}
 		}
 
-        for(int i = 0; i < pools.length; i++) {
-            pools[i] = new PoolObject(uniformBufferCount, sampledImageCount, texelBufferCount, inputAttachmentCount);
+        try {
+            for(int i = 0; i < pools.length; i++) {
+                pools[i] = new PoolObject(uniformBufferCount, sampledImageCount, texelBufferCount, inputAttachmentCount);
+            }
+        } catch (RuntimeException | Error e) {
+            for (PoolObject pool : pools) {
+                if (pool != null) {
+                    pool.destroy();
+                }
+            }
+            MemoryUtil.memFree(bindGroupLayouts);
+            throw e;
         }
 		encoder.registerDescriptorPool(this);
 	}
@@ -252,7 +262,13 @@ public class Vk11DescriptorPool implements Destroyable {
                 sets = MemoryUtil.memCallocLong(SETS_PER_FRAME);
                 numAllocated = 0;
                 numUsed = 0;
-                preallocateMore(Math.min(SET_PREALLOCATE_COUNT, SETS_PER_FRAME));
+                try {
+                    preallocateMore(Math.min(SET_PREALLOCATE_COUNT, SETS_PER_FRAME));
+                } catch (RuntimeException | Error e) {
+                    VK10.vkDestroyDescriptorPool(device.vkDevice(), pool, null);
+                    MemoryUtil.memFree(sets);
+                    throw e;
+                }
             }
 
             public void preallocateMore(int count) {

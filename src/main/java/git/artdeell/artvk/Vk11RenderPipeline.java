@@ -58,10 +58,14 @@ public class Vk11RenderPipeline implements BackendRenderPipeline, Destroyable {
 	}
 
 	public static Vk11RenderPipeline compile(final Vk11Device device, final CompiledRenderPipeline.CreateInfo info) {
-		Vk11BindGroupLayout layout = Vk11BindGroupLayout.fromCreateInfo(device, info);
-		Vk11DescriptorPool descriptorPool = new Vk11DescriptorPool(device, device.createCommandEncoder(), layout);
+		Vk11BindGroupLayout layout = null;
+		long pipelineLayout = 0L;
+		final LongArrayList shaderModules = new LongArrayList();
+		long pipeline = 0L;
+		Vk11DescriptorPool descriptorPool = null;
+		try {
+		layout = Vk11BindGroupLayout.fromCreateInfo(device, info);
 
-		long pipelineLayout;
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkPipelineLayoutCreateInfo createInfo = VkPipelineLayoutCreateInfo.calloc(stack)
 					.sType$Default()
@@ -83,7 +87,6 @@ public class Vk11RenderPipeline implements BackendRenderPipeline, Destroyable {
 			device.instance().debug().setObjectName(device.vkDevice(), VK10.VK_OBJECT_TYPE_PIPELINE_LAYOUT, pipelineLayout, () -> "Pipeline layout for " + info.name());
 		}
 
-		LongArrayList shaderModules = new LongArrayList();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			List<SpvModule> shaders = info.shaders();
 			Buffer shaderStages = VkPipelineShaderStageCreateInfo.calloc(shaders.size(), stack);
@@ -246,9 +249,28 @@ public class Vk11RenderPipeline implements BackendRenderPipeline, Destroyable {
 			Vk11Utils.crashIfFailure(
 				VK10.vkCreateGraphicsPipelines(device.vkDevice(), 0L, pipelineInfo, null, pointer), "Failed to create pipeline " + info.name()
 			);
-			long pipeline = pointer.get(0);
+			pipeline = pointer.get(0);
 			device.instance().debug().setObjectName(device.vkDevice(), VK10.VK_OBJECT_TYPE_PIPELINE, pipeline, () -> "Pipeline for " + info.name());
+			descriptorPool = new Vk11DescriptorPool(device, device.createCommandEncoder(), layout);
 			return new Vk11RenderPipeline(info, device, pipeline, pipelineLayout, layout, descriptorPool, shaderModules);
+		}
+		} catch (RuntimeException | Error e) {
+			if (descriptorPool != null) {
+				descriptorPool.destroy();
+			}
+			if (pipeline != 0L) {
+				VK10.vkDestroyPipeline(device.vkDevice(), pipeline, null);
+			}
+			if (pipelineLayout != 0L) {
+				VK10.vkDestroyPipelineLayout(device.vkDevice(), pipelineLayout, null);
+			}
+			for (int i = 0; i < shaderModules.size(); i++) {
+				VK10.vkDestroyShaderModule(device.vkDevice(), shaderModules.getLong(i), null);
+			}
+			if (layout != null && layout.handle() != 0L) {
+				VK10.vkDestroyDescriptorSetLayout(device.vkDevice(), layout.handle(), null);
+			}
+			throw e;
 		}
 	}
 
