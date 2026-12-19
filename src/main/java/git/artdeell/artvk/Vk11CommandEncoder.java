@@ -31,6 +31,9 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
 	private final Vk11Device device;
 	private final Vk11TransientMemory transientMemory;
 	private final Vk11Fence[] submitFences = new Vk11Fence[MAX_SUBMITS_IN_FLIGHT];
+	private final long[] fenceBatchIds = new long[MAX_SUBMITS_IN_FLIGHT];
+	private long currentBatchId = 1L;
+	private long completedBatchId = 0L;
 	private int currentSubmitIndex = 0;
 	private Vk11Queue.Submission submissionBuilder;
 	private final DestructionQueue<Destroyable> destroyQueue = new DestructionQueue<>(MAX_SUBMITS_IN_FLIGHT, Destroyable::destroy);
@@ -162,15 +165,21 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
 		this.endCommandBuffer();
 		this.transientMemory.endSubmit();
 
-        Vk11Fence lastFence = this.submitFences[this.currentSubmitIndex];
+        int submitSlot = this.currentSubmitIndex;
+        Vk11Fence lastFence = this.submitFences[submitSlot];
         lastFence.autoWait();
+        this.completedBatchId = Math.max(this.completedBatchId, this.fenceBatchIds[submitSlot]);
 
         this.submissionBuilder.close(lastFence.vkFence());
 		this.submissionBuilder = this.device.graphicsQueue().beginSubmit();
+        long submittedBatchId = this.currentBatchId;
+        this.fenceBatchIds[submitSlot] = submittedBatchId;
+        this.currentBatchId = submittedBatchId + 1L;
 
-        currentSubmitIndex = (currentSubmitIndex + 1) % MAX_SUBMITS_IN_FLIGHT;
+        currentSubmitIndex = (submitSlot + 1) % MAX_SUBMITS_IN_FLIGHT;
 
         submitFences[currentSubmitIndex].waitForever();
+        this.completedBatchId = Math.max(this.completedBatchId, this.fenceBatchIds[currentSubmitIndex]);
 
         for (Vk11DescriptorPool pool : this.descriptorPools) {
             pool.resetFrame(this.currentSubmitIndex);
@@ -496,7 +505,60 @@ public class Vk11CommandEncoder implements CommandEncoderBackend, Destroyable {
 
 	@Override
 	public @NotNull GpuFence createFence() {
-        return submitFences[currentSubmitIndex];
+		long targetBatchId = this.currentBatchId;
+		return new GpuFence() {
+			private boolean closedOrCompleted = false;
+
+			@Override
+			public void close() {
+				this.closedOrCompleted = true;
+			}
+
+			@Override
+			public boolean awaitCompletion(final long timeoutNS) {
+				if (this.closedOrCompleted) {
+					return true;
+				}
+				if (Vk11CommandEncoder.this.completedBatchId >= targetBatchId) {
+					this.closedOrCompleted = true;
+					return true;
+				}
+				if (targetBatchId >= Vk11CommandEncoder.this.currentBatchId) {
+					if (timeoutNS == 0L) {
+						return false;
+					}
+					throw new IllegalStateException("Cannot wait on a fence for the current submit");
+				}
+				boolean completed = Vk11CommandEncoder.this.awaitBatchCompletion(targetBatchId, timeoutNS);
+				if (completed) {
+					this.closedOrCompleted = true;
+				}
+				return completed;
+			}
+		};
+	}
+
+	private boolean awaitBatchCompletion(final long targetBatchId, final long timeoutNS) {
+		if (this.completedBatchId >= targetBatchId) {
+			return true;
+		}
+		int slot = -1;
+		for (int i = 0; i < MAX_SUBMITS_IN_FLIGHT; i++) {
+			if (this.fenceBatchIds[i] == targetBatchId) {
+				slot = i;
+				break;
+			}
+		}
+		if (slot == -1) {
+			return this.completedBatchId >= targetBatchId;
+		}
+		int result = VK10.vkWaitForFences(this.device.vkDevice(), this.submitFences[slot].vkFence(), true, timeoutNS);
+		if (result == VK10.VK_TIMEOUT) {
+			return false;
+		}
+		Vk11Utils.crashIfFailure(result, "Failed to wait for fence");
+		this.completedBatchId = Math.max(this.completedBatchId, this.fenceBatchIds[slot]);
+		return this.completedBatchId >= targetBatchId;
 	}
 
 	@Override
