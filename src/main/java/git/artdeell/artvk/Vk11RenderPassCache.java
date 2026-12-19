@@ -8,6 +8,7 @@ import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
+import java.util.Arrays;
 import java.util.List;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -67,6 +68,10 @@ public class Vk11RenderPassCache implements Destroyable {
 			List<com.mojang.renderpearl.api.GpuFormat> formats = layout.attachmentFormats();
 			int attachmentCount = formats.size();
 			VkAttachmentDescription.Buffer attachments = VkAttachmentDescription.calloc(attachmentCount, stack);
+			int[] firstSubpassUsingAttachment = new int[attachmentCount];
+			int[] lastSubpassUsingAttachment = new int[attachmentCount];
+			Arrays.fill(firstSubpassUsingAttachment, 64);
+			Arrays.fill(lastSubpassUsingAttachment, -1);
 
 			for (int i = 0; i < attachmentCount; i++) {
 				boolean clear = ((key.clearMask() >>> i) & 1L) != 0L;
@@ -80,6 +85,12 @@ public class Vk11RenderPassCache implements Destroyable {
 					loadOp = VK10.VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 				}
 				int storeOp = ((key.storeMask() >>> i) & 1L) != 0L ? VK10.VK_ATTACHMENT_STORE_OP_STORE : VK10.VK_ATTACHMENT_STORE_OP_DONT_CARE;
+				if (loadOp != VK10.VK_ATTACHMENT_LOAD_OP_DONT_CARE) {
+					firstSubpassUsingAttachment[i] = -1;
+				}
+				if (storeOp != VK10.VK_ATTACHMENT_STORE_OP_DONT_CARE) {
+					lastSubpassUsingAttachment[i] = 64;
+				}
 				VkAttachmentDescription att = attachments.get(i);
 				att.format(Vk11Const.toVk(formats.get(i)));
 				att.samples(VK10.VK_SAMPLE_COUNT_1_BIT);
@@ -94,7 +105,6 @@ public class Vk11RenderPassCache implements Destroyable {
 			List<RenderPassLayout.Subpass> subpasses = layout.subpasses();
 			VkSubpassDescription.Buffer vkSubpasses = VkSubpassDescription.calloc(subpasses.size(), stack);
 			long[] usedMasks = new long[subpasses.size()];
-			long allUsedMask = 0L;
 
 			for (int i = 0; i < subpasses.size(); i++) {
 				RenderPassLayout.Subpass subpass = subpasses.get(i);
@@ -110,7 +120,7 @@ public class Vk11RenderPassCache implements Destroyable {
 						ref.attachment(idx);
 						ref.layout(VK10.VK_IMAGE_LAYOUT_GENERAL);
 						if (idx != RenderPassLayout.ATTACHMENT_UNUSED) {
-							usedMasks[i] |= 1L << idx;
+							markAttachmentUsed(idx, i, usedMasks, firstSubpassUsingAttachment, lastSubpassUsingAttachment);
 						}
 					}
 					VkSubpassDescription.ninputAttachmentCount(desc.address(), inputs.size());
@@ -126,7 +136,7 @@ public class Vk11RenderPassCache implements Destroyable {
 						ref.attachment(idx);
 						ref.layout(VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 						if (idx != RenderPassLayout.ATTACHMENT_UNUSED) {
-							usedMasks[i] |= 1L << idx;
+							markAttachmentUsed(idx, i, usedMasks, firstSubpassUsingAttachment, lastSubpassUsingAttachment);
 						}
 					}
 					desc.colorAttachmentCount(colors.size());
@@ -139,14 +149,20 @@ public class Vk11RenderPassCache implements Destroyable {
 					depthRef.attachment(depthIdx);
 					depthRef.layout(VK10.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
 					desc.pDepthStencilAttachment(depthRef);
-					usedMasks[i] |= 1L << depthIdx;
+					markAttachmentUsed(depthIdx, i, usedMasks, firstSubpassUsingAttachment, lastSubpassUsingAttachment);
 				}
-
-				allUsedMask |= usedMasks[i];
 			}
 
 			for (int i = 0; i < subpasses.size(); i++) {
-				long preserveMask = allUsedMask & ~usedMasks[i];
+				long preserveMask = 0L;
+				long usedMask = usedMasks[i];
+				for (int attachment = 0; attachment < attachmentCount; attachment++) {
+					if (firstSubpassUsingAttachment[attachment] <= i
+						&& lastSubpassUsingAttachment[attachment] >= i
+						&& ((usedMask >>> attachment) & 1L) == 0L) {
+						preserveMask |= 1L << attachment;
+					}
+				}
 				int preserveCount = Long.bitCount(preserveMask);
 				if (preserveCount > 0) {
 					IntBuffer preserve = stack.callocInt(preserveCount);
@@ -187,6 +203,18 @@ public class Vk11RenderPassCache implements Destroyable {
 			Vk11Utils.crashIfFailure(VK10.vkCreateRenderPass(device.vkDevice(), renderPassInfo, null, pointer), "Failed to create VkRenderPass");
 			return pointer.get(0);
 		}
+	}
+
+	private static void markAttachmentUsed(
+		final int attachmentIndex,
+		final int subpassIndex,
+		final long[] usedMasks,
+		final int[] firstSubpassUsingAttachment,
+		final int[] lastSubpassUsingAttachment
+	) {
+		usedMasks[subpassIndex] |= 1L << attachmentIndex;
+		firstSubpassUsingAttachment[attachmentIndex] = Math.min(firstSubpassUsingAttachment[attachmentIndex], subpassIndex);
+		lastSubpassUsingAttachment[attachmentIndex] = Math.max(lastSubpassUsingAttachment[attachmentIndex], subpassIndex);
 	}
 
 	private void invalidateRenderPasses() {
