@@ -245,6 +245,7 @@ public class Vk11DescriptorPool implements Destroyable {
                         .sType$Default()
                         .maxSets(SETS_PER_FRAME)
                         .pPoolSizes(poolSizes);
+                VkDescriptorPoolCreateInfo.npoolSizeCount(poolInfo.address(), poolSizes.limit());
                 LongBuffer poolPtr = stack.callocLong(1);
                 Vk11Utils.crashIfFailure(VK10.vkCreateDescriptorPool(device.vkDevice(), poolInfo, null, poolPtr), "Failed to create descriptor pool");
                 pool = poolPtr.get(0);
@@ -264,6 +265,7 @@ public class Vk11DescriptorPool implements Destroyable {
                             .sType$Default()
                             .descriptorPool(pool)
                             .pSetLayouts(layoutsSlice);
+                    VkDescriptorSetAllocateInfo.ndescriptorSetCount(allocInfo.address(), count);
                     assert allocInfo.descriptorSetCount() == count;
                     Vk11Utils.crashIfFailure(VK10.vkAllocateDescriptorSets(device.vkDevice(), allocInfo, outSetsSlice), "Failed to allocate descriptor set");
                 }

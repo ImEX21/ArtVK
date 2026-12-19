@@ -355,6 +355,7 @@ public class Vk11PhysicalDevice implements AutoCloseable {
             extensionsBuffer.flip();
 
             createInfo.ppEnabledExtensionNames(extensionsBuffer);
+            VkDeviceCreateInfo.nenabledExtensionCount(createInfo.address(), enabledExts.size());
         }
     }
 

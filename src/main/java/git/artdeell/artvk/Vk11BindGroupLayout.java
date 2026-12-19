@@ -54,6 +54,7 @@ public record Vk11BindGroupLayout(long handle, List<Vk11BindGroupLayout.Entry> e
 
 			bindings.flip();
 			VkDescriptorSetLayoutCreateInfo setCreateInfo = VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default().pBindings(bindings);
+			VkDescriptorSetLayoutCreateInfo.nbindingCount(setCreateInfo.address(), entries.size());
 			LongBuffer pointer = stack.callocLong(1);
 			Vk11Utils.crashIfFailure(VK10.vkCreateDescriptorSetLayout(device.vkDevice(), setCreateInfo, null, pointer), "Can't set layout for " + name);
 			layoutHandle = pointer.get(0);

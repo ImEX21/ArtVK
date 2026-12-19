@@ -25,7 +25,7 @@ public class Vk11Instance implements AutoCloseable {
     private final VkInstance vkInstance;
 	private final Vk11Debug debug;
     public final int apiTarget;
-    public final byte propertiesMode;
+    public byte propertiesMode;
 
 	protected Vk11Instance(final String applicationName, final int applicationVersion, final int debugVerbosity, boolean wantsDebugLabels, final boolean validation) throws BackendCreationException {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -79,7 +79,7 @@ public class Vk11Instance implements AutoCloseable {
             if(availableExtensions.contains(KHRGetPhysicalDeviceProperties2.VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)) {
                 propertiesMode = Vk11PhysicalDevice.PROPERTIES_KHR;
                 enabledExtensions.add(KHRGetPhysicalDeviceProperties2.VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
-            }else if(!vk10) {
+            }else if(apiTarget >= VK11.VK_API_VERSION_1_1) {
                 propertiesMode = Vk11PhysicalDevice.PROPERTIES_VK11;
             } else {
                 propertiesMode = Vk11PhysicalDevice.PROPERTIES_VK10;
@@ -104,6 +104,8 @@ public class Vk11Instance implements AutoCloseable {
 			if (usePortability) {
 				instanceInfo.flags(KHRPortabilityEnumeration.VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR);
 			}
+			VkInstanceCreateInfo.nenabledLayerCount(instanceInfo.address(), requiredLayers == null ? 0 : requiredLayers.remaining());
+			VkInstanceCreateInfo.nenabledExtensionCount(instanceInfo.address(), enabledExtensionsBuffer.remaining());
 
             if(validation) {
                 VkValidationFeaturesEXT features = VkValidationFeaturesEXT.calloc(stack)
@@ -120,6 +122,18 @@ public class Vk11Instance implements AutoCloseable {
 				VK10.vkCreateInstance(instanceInfo, null, pInstance), "Error creating instance", BackendCreationException.Reason.VULKAN_INSTANCE_CREATION_FAILED
 			);
 			this.vkInstance = new VkInstance(pInstance.get(0), instanceInfo);
+			if (propertiesMode == Vk11PhysicalDevice.PROPERTIES_KHR && !this.vkInstance.getCapabilities().VK_KHR_get_physical_device_properties2) {
+				ArtVK.LOGGER.warn("VK_KHR_get_physical_device_properties2 entry points are unavailable, falling back");
+				boolean hasVulkan11Properties = this.vkInstance.getCapabilities().vkGetPhysicalDeviceFeatures2 != 0L
+					&& this.vkInstance.getCapabilities().vkGetPhysicalDeviceProperties2 != 0L;
+				propertiesMode = apiTarget >= VK11.VK_API_VERSION_1_1 && hasVulkan11Properties
+					? Vk11PhysicalDevice.PROPERTIES_VK11
+					: Vk11PhysicalDevice.PROPERTIES_VK10;
+			} else if (propertiesMode == Vk11PhysicalDevice.PROPERTIES_VK11
+				&& (this.vkInstance.getCapabilities().vkGetPhysicalDeviceFeatures2 == 0L || this.vkInstance.getCapabilities().vkGetPhysicalDeviceProperties2 == 0L)) {
+				ArtVK.LOGGER.warn("vkGetPhysicalDeviceFeatures2/Properties2 entry points are unavailable, falling back to Vulkan 1.0 properties");
+				propertiesMode = Vk11PhysicalDevice.PROPERTIES_VK10;
+			}
 			this.debug.setup(this.vkInstance);
 		}
 	}

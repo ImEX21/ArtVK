@@ -372,6 +372,7 @@ public class Vk11GpuSurface implements GpuSurfaceBackend {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkPresentInfoKHR presentInfo = VkPresentInfoKHR.calloc(stack).sType$Default();
 			presentInfo.pWaitSemaphores(stack.longs(this.presentSemaphores[this.currentImageIndex]));
+			VkPresentInfoKHR.nwaitSemaphoreCount(presentInfo.address(), 1);
 			presentInfo.swapchainCount(1);
 			presentInfo.pSwapchains(stack.longs(this.swapchain));
 			presentInfo.pImageIndices(stack.ints(this.currentImageIndex));

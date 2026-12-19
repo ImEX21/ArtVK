@@ -66,12 +66,14 @@ public class Vk11RenderPipeline implements BackendRenderPipeline, Destroyable {
 			VkPipelineLayoutCreateInfo createInfo = VkPipelineLayoutCreateInfo.calloc(stack)
 					.sType$Default()
 					.pSetLayouts(stack.longs(layout.handle()));
+			VkPipelineLayoutCreateInfo.nsetLayoutCount(createInfo.address(), 1);
 			if (info.pushConstantsSize() > 0) {
 				VkPushConstantRange.Buffer range = VkPushConstantRange.calloc(1, stack)
 						.stageFlags(VK10.VK_SHADER_STAGE_ALL)
 						.offset(0)
 						.size(info.pushConstantsSize());
 				createInfo.pPushConstantRanges(range);
+				VkPipelineLayoutCreateInfo.npushConstantRangeCount(createInfo.address(), 1);
 			}
 			LongBuffer pointer = stack.callocLong(1);
 			Vk11Utils.crashIfFailure(
@@ -89,6 +91,7 @@ public class Vk11RenderPipeline implements BackendRenderPipeline, Destroyable {
 				VkShaderModuleCreateInfo moduleCreateInfo = VkShaderModuleCreateInfo.calloc(stack)
 					.sType$Default()
 					.pCode(module.spv());
+				VkShaderModuleCreateInfo.ncodeSize(moduleCreateInfo.address(), module.spv().remaining());
 				LongBuffer pointer = stack.callocLong(1);
 				Vk11Utils.crashIfFailure(
 					VK10.vkCreateShaderModule(device.vkDevice(), moduleCreateInfo, null, pointer),
@@ -144,10 +147,15 @@ public class Vk11RenderPipeline implements BackendRenderPipeline, Destroyable {
 			VkPipelineVertexInputDivisorStateCreateInfoEXT vertexInputDivisorState = VkPipelineVertexInputDivisorStateCreateInfoEXT.calloc(stack)
 				.sType$Default()
 				.pVertexBindingDivisors(vertexBindingDivisorDescriptions);
+			VkPipelineVertexInputDivisorStateCreateInfo.nvertexBindingDivisorCount(
+				vertexInputDivisorState.address(), vertexBindingDivisorDescriptions.remaining()
+			);
 			VkPipelineVertexInputStateCreateInfo vertexInputState = VkPipelineVertexInputStateCreateInfo.calloc(stack)
 				.sType$Default()
 				.pVertexAttributeDescriptions(vertexAttributeDescriptions)
 				.pVertexBindingDescriptions(vertexBindingDescriptions);
+			VkPipelineVertexInputStateCreateInfo.nvertexAttributeDescriptionCount(vertexInputState.address(), attribBindings.size());
+			VkPipelineVertexInputStateCreateInfo.nvertexBindingDescriptionCount(vertexInputState.address(), vertexBuffers.size());
 			if (vertexInputDivisorState.vertexBindingDivisorCount() > 0) {
 				vertexInputState.pNext(vertexInputDivisorState);
 			}
@@ -212,6 +220,7 @@ public class Vk11RenderPipeline implements BackendRenderPipeline, Destroyable {
 			VkPipelineDynamicStateCreateInfo dynamicState = VkPipelineDynamicStateCreateInfo.calloc(stack)
 				.sType$Default()
 				.pDynamicStates(stack.ints(VK10.VK_DYNAMIC_STATE_VIEWPORT, VK10.VK_DYNAMIC_STATE_SCISSOR));
+			VkPipelineDynamicStateCreateInfo.ndynamicStateCount(dynamicState.address(), 2);
 			VkPipelineViewportStateCreateInfo viewportState = VkPipelineViewportStateCreateInfo.calloc(stack)
 				.sType$Default()
 				.viewportCount(1)

@@ -77,6 +77,7 @@ public record Vk11Queue(VkQueue vkQueue, int queueFamilyIndex) {
 
                 if(!signalSemaphores.isEmpty()) {
                     submitInfo.pSignalSemaphores(stack.longs(signalSemaphores.toLongArray()));
+                    VkSubmitInfo.nsignalSemaphoreCount(submitInfo.address(), signalSemaphores.size());
                 }
 
 				PointerBuffer cbPtr = stack.callocPointer(this.commandBuffers.size());
@@ -85,6 +86,7 @@ public record Vk11Queue(VkQueue vkQueue, int queueFamilyIndex) {
 				}
 				cbPtr.flip();
 				submitInfo.pCommandBuffers(cbPtr);
+				VkSubmitInfo.ncommandBufferCount(submitInfo.address(), this.commandBuffers.size());
 
 				int result = VK10.vkQueueSubmit(vkQueue, submitInfo, fence);
 				if (result < 0) {

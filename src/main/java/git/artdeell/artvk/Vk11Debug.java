@@ -93,6 +93,7 @@ public interface Vk11Debug {
 		private final boolean wantsDebugLabels;
 		private long messenger;
 		private final int severityBitmask;
+		private boolean available = true;
 
 		public Enabled(final int verbosity, final boolean wantsDebugLabels) {
 			this.wantsDebugLabels = wantsDebugLabels;
@@ -121,6 +122,11 @@ public interface Vk11Debug {
 
 		@Override
 		public void setup(final VkInstance vkInstance) {
+			if (!vkInstance.getCapabilities().VK_EXT_debug_utils || vkInstance.getCapabilities().vkCreateDebugUtilsMessengerEXT == 0L) {
+				ArtVK.LOGGER.warn("VK_EXT_debug_utils entry points are unavailable, disabling Vulkan debug utils");
+				this.available = false;
+				return;
+			}
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				LongBuffer pointer = stack.callocLong(1);
 				VkDebugUtilsMessengerCreateInfoEXT createInfo = VkDebugUtilsMessengerCreateInfoEXT.calloc(stack)
@@ -140,7 +146,7 @@ public interface Vk11Debug {
 
 		@Override
 		public void setObjectName(final VkDevice device, final int objectType, final long objectHandle, final String label) {
-			if (this.wantsDebugLabels) {
+			if (this.available && this.wantsDebugLabels) {
 				try (MemoryStack stack = MemoryStack.stackPush()) {
 					ByteBuffer name = stack.UTF8(label);
 					VkDebugUtilsObjectNameInfoEXT nameInfo = VkDebugUtilsObjectNameInfoEXT.calloc(stack)
@@ -192,7 +198,7 @@ public interface Vk11Debug {
 
 		@Override
 		public void beginDebugGroup(final VkCommandBuffer buffer, final Supplier<String> label) {
-			if (this.wantsDebugLabels) {
+			if (this.available && this.wantsDebugLabels) {
 				try (MemoryStack stack = MemoryStack.stackPush()) {
 					ByteBuffer name = stack.UTF8(label.get());
 					VkDebugUtilsLabelEXT nameInfo = VkDebugUtilsLabelEXT.calloc(stack).sType$Default().pLabelName(name);
@@ -203,21 +209,22 @@ public interface Vk11Debug {
 
 		@Override
 		public void endDebugGroup(final VkCommandBuffer buffer) {
-			if (this.wantsDebugLabels) {
+			if (this.available && this.wantsDebugLabels) {
 				EXTDebugUtils.vkCmdEndDebugUtilsLabelEXT(buffer);
 			}
 		}
 
 		@Override
 		public void destroy(final VkInstance instance) {
-			if (this.messenger != 0L) {
+			if (this.available && this.messenger != 0L) {
 				EXTDebugUtils.vkDestroyDebugUtilsMessengerEXT(instance, this.messenger, null);
+				this.messenger = 0L;
 			}
 		}
 
 		@Override
 		public boolean enabled() {
-			return true;
+			return this.available;
 		}
 	}
 }

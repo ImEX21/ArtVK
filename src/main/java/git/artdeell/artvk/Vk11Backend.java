@@ -220,17 +220,17 @@ public class Vk11Backend implements GpuBackend {
 
 	private static boolean isDeviceDiscrete(final VkPhysicalDevice vkPhysicalDevice) {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
-			VkPhysicalDeviceProperties2 deviceProperties = VkPhysicalDeviceProperties2.calloc(stack).sType$Default();
-			VK11.vkGetPhysicalDeviceProperties2(vkPhysicalDevice, deviceProperties);
-			return deviceProperties.properties().deviceType() == VK10.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+			VkPhysicalDeviceProperties deviceProperties = VkPhysicalDeviceProperties.calloc(stack);
+			VK10.vkGetPhysicalDeviceProperties(vkPhysicalDevice, deviceProperties);
+			return deviceProperties.deviceType() == VK10.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
 		}
 	}
 
 	private static String getDeviceName(final VkPhysicalDevice vkPhysicalDevice) {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
-			VkPhysicalDeviceProperties2 deviceProperties = VkPhysicalDeviceProperties2.calloc(stack).sType$Default();
-			VK11.vkGetPhysicalDeviceProperties2(vkPhysicalDevice, deviceProperties);
-			return deviceProperties.properties().deviceNameString();
+			VkPhysicalDeviceProperties deviceProperties = VkPhysicalDeviceProperties.calloc(stack);
+			VK10.vkGetPhysicalDeviceProperties(vkPhysicalDevice, deviceProperties);
+			return deviceProperties.deviceNameString();
 		}
 	}
 
@@ -245,6 +245,7 @@ public class Vk11Backend implements GpuBackend {
 				info.sType$Default();
 				info.queueFamilyIndex(familyCount.getIntKey());
 				info.pQueuePriorities(stack.callocFloat(familyCount.getIntValue()));
+				VkDeviceQueueCreateInfo.nqueueCount(info.address(), familyCount.getIntValue());
 				queueCreationInfo.position(queueCreationInfo.position() + 1);
 			}
 
@@ -252,6 +253,7 @@ public class Vk11Backend implements GpuBackend {
 
 			VkDeviceCreateInfo deviceCreateInfo = VkDeviceCreateInfo.calloc(stack).sType$Default();
 			deviceCreateInfo.pQueueCreateInfos(queueCreationInfo);
+			VkDeviceCreateInfo.nqueueCreateInfoCount(deviceCreateInfo.address(), queuesToCreate.size());
 
             physicalDevice.features().addFeaturesAndExtensions(stack, physicalDevice, deviceCreateInfo);
 
